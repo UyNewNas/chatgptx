@@ -79,15 +79,30 @@ def tick(page, milliseconds=0):
     page.evaluate("ms=>{window.fixtureNow+=ms;window.fixtureHarness.heartbeat();}", milliseconds)
 
 
+def diagnostic_state(page):
+    return page.evaluate("""() => {
+      const p=window.fixtureHarness?.state.panes[0];
+      if(!p)return null;
+      const s=CGMAuto.sample(p.frame.contentDocument);
+      return {status:p.status,mode:p.auto.mode,phase:p.auto.phase,
+        blocked:s?.blocked,reason:p.auto.reason,path:s?.pagePath,
+        sample:s&&{userCount:s.userCount,assistantCount:s.assistantCount,
+          running:s.running,nativeStop:s.nativeStop,streaming:s.streaming,
+          finalAction:s.finalAction,voiceIdle:s.voiceIdle,idleSafe:s.idleSafe,
+          migrationSafe:s.migrationSafe,hasDraft:!!s.draft},
+        diagnostics:p.auto.diagnostics(),submissions:fixtureSubmissions};
+    }""")
+
+
 def check(page, expression, message):
     if not page.evaluate(expression):
-        state = page.evaluate("""() => {
-          const p=window.fixtureHarness?.state.panes[0];
-          return p ? {status:p.status,mode:p.auto.mode,phase:p.auto.phase,
-            blocked:p.auto.last?.blocked,reason:p.auto.reason,
-            submissions:fixtureSubmissions.length} : null;
-        }""")
-        raise AssertionError((message, state))
+        raise AssertionError((message, diagnostic_state(page)))
+
+
+def expect_submissions(page, expected, message):
+    actual = page.evaluate("fixtureSubmissions")
+    if actual != expected:
+        raise AssertionError((message, {"expected": expected, "actual": actual}, diagnostic_state(page)))
 
 
 def prepare(browser, origin, rich=False):
@@ -146,14 +161,20 @@ def finish_rollover(page, errors, case):
     tick(page)
     tick(page, 2000)
     tick(page, 500)
-    assert page.evaluate("fixtureSubmissions") == [{"path": "/", "text": GOAL}], case + ": original Goal submitted exactly once on new chat"
+    expect_submissions(page, [{"path": "/", "text": GOAL}], case + ": original Goal submitted exactly once on new chat")
     check(page, "fixtureHarness.state.panes[0].auto.mode==='goal' && fixtureHarness.state.panes[0].auto.rollovers===1", case + ": Goal remains enabled")
     tick(page, 500)
     page.evaluate("fixtureHarness.state.panes[0].frame.contentWindow.finish()")
     tick(page, 500)
-    tick(page, 2000)
+    # The witnessed native Stop -> final toolbar + voice transition selects
+    # native-completion, whose stability requirement is 4 s (not paired's 2 s).
+    tick(page, 3999)
+    check(page, "fixtureHarness.state.panes[0].auto.phase==='settling'", case + ": native completion still settling before 4 s")
+    expect_submissions(page, [{"path": "/", "text": GOAL}], case + ": no send before native completion has settled")
+    tick(page, 1)
+    check(page, "fixtureHarness.state.panes[0].auto.phase==='claimed'", case + ": Goal becomes staged at 4 s")
     tick(page, 500)
-    assert page.evaluate("fixtureSubmissions") == [{"path": "/", "text": GOAL}, {"path": "/c/generated-fixture", "text": GOAL}], case + ": Goal continues after next completed response"
+    expect_submissions(page, [{"path": "/", "text": GOAL}, {"path": "/c/generated-fixture", "text": GOAL}], case + ": Goal continues after next completed response")
     page.get_by_role("button", name="停止全部自动继续与 Goal", exact=True).click()
     page.evaluate("fixtureHarness.state.panes[0].frame.contentWindow.finish()")
     tick(page, 60000)
