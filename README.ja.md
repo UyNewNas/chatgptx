@@ -30,7 +30,9 @@ API キー、別途のバックエンド、ビルド作業は不要です。
 3. Goal モードで「現在の実装を進め、関連テストを実行し、残っている課題を報告してください」などの指示を入力し、ループを開始します。
 4. 一つの画面で各チャットの進捗を確認し、必要に応じて Goal を編集・停止します。
 
-回答の途中で Goal を設定・編集した場合は最新の内容を保存し、その回答の完了を確認してから送信します。
+Goal と通常のメッセージは ChatGPT の標準入力欄を共用します。入力欄の上に目標と状態を表示し、一時停止・再開・編集・削除ができます。Goal 編集中の送信操作は目標を保存し、通常時はメッセージを送信します。
+
+回答の途中で Goal を保存した場合は、その回答の完了を待ちます。会話や完了の標識を識別できない既存のアイドル画面では、安全なアイドル状態を連続 8 秒確認してから最初の Goal を送信します。初回送信後は、新しい回答の完了を確認するまで再送信しません。
 
 Goal モードは指定した指示を繰り返す機能であり、タスクの達成を自動的に判断するものではありません。進捗を監視し、作業が完了したら停止してください。
 
@@ -88,6 +90,8 @@ python tests/browser_pro_completion_test.py
 python tests/browser_native_idle_test.py
 python tests/browser_rollover_test.py
 python tests/browser_goal_update_test.py
+python tests/browser_initial_goal_test.py
+python tests/browser_goal_composer_test.py
 ```
 
 これらのテストでは ChatGPT にログインせず、実際のメッセージも送信しません。拡張機能全体のローカルナビゲーションテストは `tests/browser_test.py` にあり、ローカル Chromium のナビゲーションが許可された環境が必要です。

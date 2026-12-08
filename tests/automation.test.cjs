@@ -315,11 +315,15 @@ test('initial Goal on partial answer without Stop waits for completion of that s
  const done={...partial,finalAction:true};a.observe(done,61000);assert.equal(a.claim(),null);
  a.observe(done,61000+FALLBACK_SETTLE);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
 });
-test('initial Goal on an ambiguous existing chat waits for a genuine native completion',()=>{
+const INITIAL_IDLE_WAIT=8000;
+test('initial Goal on unknown idle history waits eight seconds and cannot reuse that permission after sending',()=>{
  const a=new AutoCycle(),idle=blind({},'/c/unknown');a.observe(idle,0);a.enable('goal','next goal',0);assert.equal(a.claim(),null);
- a.observe(idle,60000);assert.equal(a.claim(),null);
- a.observe(blindBusy(idle),60100);a.observe(idle,60200);a.observe(idle,60200+NATIVE_IDLE_SETTLE-1);assert.equal(a.claim(),null);
- a.observe(idle,60200+NATIVE_IDLE_SETTLE);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+ a.observe(idle,INITIAL_IDLE_WAIT-1);assert.equal(a.claim(),null);
+ a.observe(idle,INITIAL_IDLE_WAIT);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);assert.equal(a.sent(INITIAL_IDLE_WAIT+1),true);
+ a.observe(idle,60000);a.enable('goal','edited goal',60000);assert.equal(a.claim(),null);
+ a.observe(idle,200000);assert.equal(a.claim(),null);
+ a.observe(blindBusy(idle),201000);a.observe(idle,201100);a.observe(idle,201100+NATIVE_IDLE_SETTLE-1);assert.equal(a.claim(),null);
+ a.observe(idle,201100+NATIVE_IDLE_SETTLE);assert.equal(a.claim(),'edited goal');assert.equal(a.claim(),null);
 });
 test('initial Goal without a sample waits and can recover on a proven blank chat',()=>{
  const a=new AutoCycle();a.enable('goal','next goal',0);assert.equal(a.claim(),null);
@@ -370,5 +374,84 @@ test('replacement document showing a completed reply immediately cannot inherit 
   a.observe(partial,0);a.enable('goal','next goal',0);
   if(witnessedStop)a.observe({...partial,nativeStop:true,running:true,idleSafe:false},100);
   const done={...partial,pageDoc:{},finalAction:true,voiceIdle:true};a.observe(done,200);a.observe(done,100000);assert.equal(a.claim(),null);
+ }
+});
+
+test('editing an initial Goal keeps the unknown idle countdown and sends only the latest value',()=>{
+ const a=new AutoCycle(),idle=blind();a.observe(idle,0);a.enable('goal','first goal',0);
+ a.observe(idle,3000);a.enable('goal','second goal',3000);assert.equal(a.claim(),null);
+ a.observe(idle,7000);a.enable('goal','latest goal',7000);assert.equal(a.claim(),null);
+ a.observe(idle,INITIAL_IDLE_WAIT-1);assert.equal(a.claim(),null);
+ a.observe(idle,INITIAL_IDLE_WAIT);assert.equal(a.claim(),'latest goal');assert.equal(a.claim(),null);
+});
+test('initial Goal with no sample starts its unknown idle wait only when a usable sample arrives',()=>{
+ const a=new AutoCycle(),idle=blind();a.enable('goal','next goal',0);a.observe(null,100);assert.equal(a.claim(),null);
+ a.observe(idle,1000);assert.equal(a.claim(),null);a.observe(idle,INITIAL_IDLE_WAIT);assert.equal(a.claim(),null);
+ a.observe(idle,1000+INITIAL_IDLE_WAIT-1);assert.equal(a.claim(),null);
+ a.observe(idle,1000+INITIAL_IDLE_WAIT);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+});
+test('recognized unfinished turns permanently revoke the initial unknown idle shortcut even if their markers disappear',()=>{
+ const a=new AutoCycle(),idle=blind();a.observe(idle,0);a.enable('goal','next goal',0);
+ const partial={...idle,...modern(2,{finalAction:false,voiceIdle:false,nativeStop:false})};a.observe(partial,7000);assert.equal(a.claim(),null);
+ a.observe(idle,8000);a.enable('goal','latest goal',9000);a.observe(idle,100000);assert.equal(a.claim(),null);
+ const done={...partial,finalAction:true};a.observe(done,101000);a.observe(done,101000+FALLBACK_SETTLE);assert.equal(a.claim(),'latest goal');assert.equal(a.claim(),null);
+});
+test('generic streaming without a native Stop revokes the initial idle shortcut and never certifies completion',()=>{
+ const a=new AutoCycle(),idle=blind();a.observe(idle,0);a.enable('goal','next goal',0);
+ a.observe({...idle,streaming:true,running:true,idleSafe:false},7000);assert.equal(a.claim(),null);
+ a.observe(idle,8000);a.observe(idle,100000);assert.equal(a.claim(),null);a.enable('goal','latest goal',101000);a.observe(idle,200000);assert.equal(a.claim(),null);
+ a.observe(blindBusy(idle),201000);a.observe(idle,201100);a.observe(idle,201100+NATIVE_IDLE_SETTLE-1);assert.equal(a.claim(),null);
+ a.observe(idle,201100+NATIVE_IDLE_SETTLE);assert.equal(a.claim(),'latest goal');assert.equal(a.claim(),null);
+});
+test('a real native Stop during the initial idle wait requires the full native completion interval',()=>{
+ const a=new AutoCycle(),idle=blind();a.observe(idle,0);a.enable('goal','next goal',0);
+ a.observe(blindBusy(idle),7000);a.observe(idle,7500);a.observe(idle,INITIAL_IDLE_WAIT);assert.equal(a.claim(),null);
+ a.observe(idle,7500+NATIVE_IDLE_SETTLE-1);assert.equal(a.claim(),null);
+ a.observe(idle,7500+NATIVE_IDLE_SETTLE);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+});
+test('drafts attachments modal state and missing editor restart the initial unknown idle wait',()=>{
+ for(const unsafe of [
+  {draft:'manual draft',idleSafe:false},
+  {composer:{editor:{},attachments:true},contextSafe:false,idleSafe:false},
+  {contextSafe:false,idleSafe:false},
+  {composer:null,contextSafe:false,idleSafe:false}
+ ]){
+  const a=new AutoCycle(),idle=blind();a.observe(idle,0);a.enable('goal','next goal',0);
+  a.observe({...idle,...unsafe},7000);assert.equal(a.claim(),null);
+  a.observe(idle,9000);assert.equal(a.claim(),null);a.observe(idle,9000+INITIAL_IDLE_WAIT-1);assert.equal(a.claim(),null);
+  a.observe(idle,9000+INITIAL_IDLE_WAIT);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+ }
+});
+test('a remounted editor starts a fresh initial unknown idle interval',()=>{
+ const a=new AutoCycle(),idle=blind();a.observe(idle,0);a.enable('goal','next goal',0);
+ const remounted={...idle,composer:{editor:{},attachments:false}};a.observe(remounted,7000);assert.equal(a.claim(),null);
+ a.observe(remounted,INITIAL_IDLE_WAIT);assert.equal(a.claim(),null);
+ a.observe(remounted,7000+INITIAL_IDLE_WAIT-1);assert.equal(a.claim(),null);
+ a.observe(remounted,7000+INITIAL_IDLE_WAIT);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+});
+test('initial unknown idle timing cannot be inherited by another route or document',()=>{
+ for(const change of [s=>({...s,pageDoc:{}}),s=>({...s,pagePath:'/c/other'})]){
+  const a=new AutoCycle(),idle=blind();a.observe(idle,0);a.enable('goal','next goal',0);
+  const changed=change(idle);a.observe(changed,7000);assert.equal(a.claim(),null);
+  a.observe(changed,INITIAL_IDLE_WAIT);assert.equal(a.claim(),null);
+  a.observe(changed,7000+INITIAL_IDLE_WAIT-1);assert.equal(a.claim(),null);
+ }
+});
+test('pending submission and manual stop cannot recreate an initial unknown idle permission',()=>{
+ const waiting=new AutoCycle(),idle=blind();waiting.observe(idle,0);waiting.enable('goal','next goal',0);waiting.waitForTurn('waiting for a submitted turn',idle,1000);
+ waiting.observe(idle,100000);waiting.enable('goal','edited goal',100000);waiting.observe(idle,200000);assert.equal(waiting.claim(),null);
+ const stopped=new AutoCycle();stopped.observe(idle,0);stopped.enable('goal','next goal',0);stopped.stop();stopped.observe(idle,100000);assert.equal(stopped.claim(),null);
+});
+test('initial idle readiness is revoked by a draft before any automatic submission',()=>{
+ const a=new AutoCycle(),idle=blind();a.observe(idle,0);a.enable('goal','next goal',0);a.observe(idle,INITIAL_IDLE_WAIT);
+ a.observe({...idle,draft:'manual draft',idleSafe:false},9000);assert.equal(a.claim(),null);
+ a.observe(idle,10000);assert.equal(a.claim(),null);a.observe(idle,10000+INITIAL_IDLE_WAIT-1);assert.equal(a.claim(),null);
+ a.observe(idle,10000+INITIAL_IDLE_WAIT);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+});
+test('initial idle readiness waiting for the scheduler cannot transfer to a different document or route',()=>{
+ for(const change of [s=>({...s,pageDoc:{}}),s=>({...s,pagePath:'/c/different'})]){
+  const a=new AutoCycle(),idle=blind();a.observe(idle,0);a.enable('goal','next goal',0);a.observe(idle,INITIAL_IDLE_WAIT);assert.equal(a.phase,'ready');
+  const moved=change(idle);a.observe(moved,INITIAL_IDLE_WAIT+1);assert.equal(a.claim(),null);
+  a.observe(moved,100000);assert.equal(a.claim(),null);
  }
 });

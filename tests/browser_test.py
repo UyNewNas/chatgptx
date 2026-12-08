@@ -1,6 +1,7 @@
 """Offline Chromium smoke test. Route chatgpt.com to a simulated SPA; no real chat data."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from browser_goal_helpers import save_goal
 import tempfile, shutil, threading, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 EXT = str(Path(__file__).resolve().parents[1])
@@ -79,7 +80,7 @@ def run():
     panes.nth(0).get_by_role('button',name='单会话自动继续开关').click()
     page.wait_for_function("!document.querySelector('#cgm-root iframe').contentDocument.querySelector('[data-testid=stop-button]')")
     page.wait_for_timeout(2500);assert page.locator('#cgm-root iframe').first.evaluate("f=>f.contentWindow.submissions.filter(x=>x==='继续').length")==1
-    goal=panes.nth(1);goal.get_by_role('button',name='单会话 Goal 开关').click();gd=page.get_by_role('dialog',name='设置会话 Goal');gd.get_by_role('textbox',name='Goal 内容').fill('保持严格边界\n继续验证');gd.locator('button.cgm-primary').click()
+    goal=panes.nth(1);save_goal(page,'保持严格边界\n继续验证',index=1)
     page.wait_for_function("document.querySelectorAll('#cgm-root iframe')[1].contentWindow.submissions.length>=2",timeout=16000)
     assert page.locator('#cgm-root iframe').nth(1).evaluate('f=>f.contentWindow.submissions')==['保持严格边界\n继续验证']*2
     # Simulate a genuine native context exhaustion notice after a completed reply.

@@ -18,7 +18,7 @@
   const NEW_CHAT=/(?:(?:start(?:ing)?|open(?:ing)?|create(?:ing)?|begin(?:ning)?).{0,30}(?:a\s+)?new (?:chat|conversation)|(?:开始|重新开始|开启|打开|新建|创建|另开|另起|发起|切换到).{0,12}(?:新(?:的)?(?:聊天|对话|会话)|一个(?:聊天|对话|会话))|(?:開始|重新開始|開啟|打開|新建|建立|另開).{0,12}(?:新(?:的)?(?:聊天|對話|會話)|一個(?:聊天|對話|會話))|(?:新建|创建|另开|另起|建立|另開|重新开始|重新開始)(?:一个|一個)?(?:聊天|对话|会话|對話|會話)|新しい(?:チャット|会話).{0,18}(?:開始|始め|開))/i;
   const NOTICE='[role="alert"], [role="status"], [data-testid*="error" i], [data-testid*="warning" i], [data-testid*="context-limit" i], [data-testid*="conversation-limit" i]';
   const FAILED=/something went wrong|error (?:generating|occurred|processing)|failed to generate|network error|unable to generate|generation failed|生成.{0,12}(?:出错|失败)|网络错误|出现错误|出了点问题|发生错误|回复中断/i;
-  const SETTLE=2000, FALLBACK_SETTLE=4000, NATIVE_IDLE_SETTLE=8000, END_TIMEOUT=15000, ACK_TIMEOUT=20000, STAGE_TIMEOUT=15000, SEND_GAP=3000;
+  const SETTLE=2000, FALLBACK_SETTLE=4000, NATIVE_IDLE_SETTLE=8000, INITIAL_IDLE_SETTLE=8000, END_TIMEOUT=15000, ACK_TIMEOUT=20000, STAGE_TIMEOUT=15000, SEND_GAP=3000;
   const all=(n,s)=>{try{return [...n.querySelectorAll(s)];}catch{return [];}};
   const visible=n=>{try{const r=n.getBoundingClientRect(),s=n.ownerDocument.defaultView.getComputedStyle(n);return n.isConnected&&r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'&&!n.closest('[hidden], [aria-hidden="true"]');}catch{return false;}};
   const first=(n,s)=>all(n,s).find(visible)||null;
@@ -136,7 +136,7 @@
     const latestNotice=latestNoticeTurn(doc,turns.at(-1)?.root);
     let blocked=contextNotice(doc,user,assistant,latestNotice)?'context':'';
     for(const n of all(doc,NOTICE)){
-      if(!visible(n)||n.closest('.markdown, pre, code, [data-message-author-role="user"], textarea, [contenteditable="true"]'))continue;
+      if(!visible(n)||n.closest('.markdown, pre, code, [data-message-author-role="user"], textarea, [contenteditable="true"], [data-cgm-ignore]'))continue;
       const t=normalize(n.innerText||n.textContent);if(!t||t.length>1200)continue;
       if(!currentNotice(n,latestNotice))continue;
       // A native banner can put the warning in an alert and "Start a new chat"
@@ -213,6 +213,13 @@
   // generic streaming marker, or an existing history page cannot arm it.
   const unknownTurns=s=>!!s&&s.userCount===0&&s.assistantCount===0&&!s.user&&!s.assistant;
   const samePage=(a,b)=>!!a&&!!b&&!!a.pageDoc&&a.pageDoc===b.pageDoc&&a.pagePath===b.pagePath;
+  // Explicit first-time Goal activation may encounter an already-finished
+  // history whose turn/toolbar/voice selectors are all unknown. This is a
+  // one-use initial-send permission, never evidence for a submitted reply.
+  function initialIdleEvidence(s,source){
+    return !!(samePage(s,source)&&unknownTurns(source)&&unknownTurns(s)&&s.running===false&&s.nativeStop===false&&s.streaming===false&&
+      !s.blocked&&s.contextSafe===true&&s.idleSafe===true&&s.composer?.editor&&!s.composer.attachments&&!s.draft);
+  }
   function nativeIdleEvidence(s,b,observedRunning,nativeObserved,nativeSource){
     return !!(observedRunning&&nativeObserved&&nativeSource?.nativeStop===true&&nativeSource.running===true&&
       samePage(s,nativeSource)&&unknownTurns(nativeSource)&&unknownTurns(s)&&b&&!b.user&&!b.assistant&&
@@ -264,8 +271,8 @@
     return now>=job.deadline?'timeout':'wait';
   }
   class AutoCycle{
-    constructor(){this.mode='off';this.goal='';this.last=null;this.lastIdle=null;this.phase='idle';this.reason='';this.base=null;this.stable=null;this.since=0;this.deadline=0;this.direct=false;this.count=0;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.rollovers=0;this.freshPending=false;this.initialPending=false;}
-    stop(reason=''){this.mode='off';this.phase='idle';this.reason=reason;this.base=null;this.stable=null;this.direct=false;this.goal='';this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.freshPending=false;this.initialPending=false;}
+    constructor(){this.mode='off';this.goal='';this.last=null;this.lastIdle=null;this.phase='idle';this.reason='';this.base=null;this.stable=null;this.since=0;this.deadline=0;this.direct=false;this.count=0;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.rollovers=0;this.freshPending=false;this.initialPending=false;this.initialIdleSource=null;}
+    stop(reason=''){this.mode='off';this.phase='idle';this.reason=reason;this.base=null;this.stable=null;this.direct=false;this.goal='';this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.freshPending=false;this.initialPending=false;this.initialIdleSource=null;}
     reset(){this.stop();this.last=null;this.lastIdle=null;this.count=0;}
     enable(mode,goal='',now=Date.now()){
       if(mode!=='continue'&&mode!=='goal')return false;
@@ -274,13 +281,17 @@
       // is already pending. Preserve its baseline, completion witnesses,
       // settling clock, counters and any authorized new-chat navigation.
       if(mode==='goal'&&this.mode!=='off'&&(this.mode==='goal'||this.phase!=='idle')){this.mode='goal';this.goal=goal;return true;}
-      this.mode=mode;this.goal=mode==='goal'?goal:'';this.reason='';this.base=null;this.stable=null;this.direct=false;this.count=0;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.rollovers=0;this.freshPending=false;this.initialPending=false;
+      this.mode=mode;this.goal=mode==='goal'?goal:'';this.reason='';this.base=null;this.stable=null;this.direct=false;this.count=0;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.rollovers=0;this.freshPending=false;this.initialPending=false;this.initialIdleSource=null;
       if(this.last?.blocked==='context'&&mode==='goal'){this.phase='idle';return true;}
       if(this.last?.blocked){this.stop('页面存在错误或限制');return false;}
       if(this.last?.running){this.phase='generating';this.base=this.lastIdle||{user:'',assistant:''};this.observedRunning=true;this.witness=unfinishedWitness(this.last,this.base);this.nativeObserved=!!this.last.nativeStop;this.nativeSource=this.nativeObserved?this.last:null;}
       else if(this.last?.user&&!this.last.hasAnswer){this.phase='awaiting';this.base={...this.last,user:''};this.deadline=now+ACK_TIMEOUT;}
       else if(mode==='goal'&&(blankChat(this.last)||completedReply(this.last))){this.phase='ready';this.direct=true;this.stable=this.last;this.since=now;}
-      else if(mode==='goal'){this.phase='awaiting';this.base=this.last;this.initialPending=true;this.deadline=now+ACK_TIMEOUT;}
+      else if(mode==='goal'){
+        this.phase='awaiting';this.base=this.last;this.initialPending=true;this.deadline=now+ACK_TIMEOUT;
+        this.initialIdleSource=unknownTurns(this.last)?this.last:null;
+        if(initialIdleEvidence(this.last,this.initialIdleSource))this.beginSettling(this.last,now);
+      }
       else this.phase='idle';
       return true;
     }
@@ -288,7 +299,14 @@
     // A subsequent genuine new turn (e.g. manually sending a retained draft) can re-arm the cycle.
     waitForTurn(reason='',base=this.last,now=Date.now()){
       if(this.mode==='off')return;
-      this.phase='awaiting';this.base=base;this.stable=null;this.direct=false;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.initialPending=false;this.deadline=now+ACK_TIMEOUT;this.reason=reason;
+      this.phase='awaiting';this.base=base;this.stable=null;this.direct=false;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.initialPending=false;this.initialIdleSource=null;this.deadline=now+ACK_TIMEOUT;this.reason=reason;
+    }
+    sampleUnavailable(now=Date.now()){
+      // A gap with no readable DOM is not continuous safe idle. Keep the
+      // user's initial opt-in, but restart its interval when sampling resumes.
+      if(this.initialPending&&this.initialIdleSource&&['awaiting','settling','ready'].includes(this.phase)){
+        this.phase='awaiting';this.stable=null;this.since=now;this.direct=false;this.deadline=now+ACK_TIMEOUT;this.reason='Goal 已保存，等待会话加载';
+      }
     }
     // Only content.js may release a claim, after retracting its exact owned
     // unsent draft and verifying that the current turn has not changed.
@@ -299,6 +317,7 @@
       // or completion toolbar yet. The later toolbar can finish that same
       // reply; it must never re-arm an already submitted Goal after an edit.
       if(this.initialPending&&completedReply(s)&&(!this.base?.pageDoc||samePage(s,this.base))&&!(Number.isInteger(s.assistantOrder)&&Number.isInteger(this.base?.assistantOrder)&&s.assistantOrder<this.base.assistantOrder))return 'initial-completion';
+      if(this.initialPending&&!this.observedRunning&&initialIdleEvidence(s,this.initialIdleSource))return 'initial-idle';
       return '';
     }
     // Keep opt-in intact while a native context-exhaustion notice is present.
@@ -314,13 +333,20 @@
     }
     finishRollover(s,now=Date.now()){
       if(this.mode!=='goal'||this.phase!=='rolling'||!s?.idleSafe||s.blocked||s.running||s.user||s.assistant)return false;
-      this.last=s;this.lastIdle=s;this.base=null;this.stable=s;this.since=now;this.deadline=0;this.direct=true;this.phase='ready';this.reason='';this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.rollovers++;this.freshPending=true;this.initialPending=false;return true;
+      this.last=s;this.lastIdle=s;this.base=null;this.stable=s;this.since=now;this.deadline=0;this.direct=true;this.phase='ready';this.reason='';this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.rollovers++;this.freshPending=true;this.initialPending=false;this.initialIdleSource=null;return true;
     }
     beginSettling(s,now){this.phase='settling';this.stable=s;this.since=now;this.deadline=now+END_TIMEOUT;this.reason='';}
     observe(s,now=Date.now()){
-      if(!s)return;
+      if(!s){this.sampleUnavailable(now);return;}
       const prev=this.last;this.last=s;if(!s.running)this.lastIdle=s;
       if(this.mode==='off')return;
+      // Once a reply is actually seen, or navigation changes its document or
+      // route, the initial unknown-history shortcut must never be recreated by
+      // editing Goal or by those reply markers later disappearing.
+      if(this.initialIdleSource&&(!samePage(s,this.initialIdleSource)||!unknownTurns(s)||s.running)){
+        this.initialIdleSource=null;
+        if(this.phase==='ready'){this.phase='awaiting';this.stable=null;this.direct=false;this.deadline=now+ACK_TIMEOUT;this.reason='Goal 已保存，等待当前会话确认';}
+      }
       // An initial unsent Goal can follow a remounted unfinished reply on the
       // same route. Start from evidence in that new document; a completed
       // history snapshot alone must not inherit the previous document's Stop.
@@ -336,6 +362,7 @@
       if(s.blocked==='context'&&this.mode==='goal'){
         if(this.freshPending){this.stop('新聊天尚未成功回复，再次提示上下文耗尽；已停止');return;}
         if(this.phase==='rolling')return;
+        if(this.initialIdleSource&&this.phase==='ready')this.beginSettling(s,now);
         if(s.migrationSafe===true)this.contextSince??=now;else this.contextSince=null;
         this.reason=s.migrationSafe?'上下文耗尽，确认后续接新聊天':'上下文耗尽；等待生成停止、清空草稿或关闭弹窗';return;
       }
@@ -345,6 +372,7 @@
       if(this.initialPending&&!this.base){
         this.base=s;
         if(blankChat(s)||completedReply(s)){this.phase='ready';this.direct=true;this.stable=s;this.since=now;this.reason='';return;}
+        this.initialIdleSource=unknownTurns(s)&&!s.running?s:null;
       }
       if(s.running){
         if(!['generating','settling','awaiting'].includes(this.phase)){this.base=prev&&!prev.running?prev:(this.lastIdle||{user:'',assistant:''});this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;}
@@ -353,11 +381,11 @@
       if(this.phase==='awaiting'){
         // Even a whole generation between two heartbeat samples is observable via turn IDs.
         if(this.completionEvidence(s))this.beginSettling(s,now);
-        else{if(now>=this.deadline&&!this.reason)this.reason='等待新回复确认（不重复发送）';return;}
+        else{if(now>=this.deadline&&!this.reason)this.reason=this.initialPending?'Goal 已保存，等待首次发送条件':'等待新回复确认（不重复发送）';return;}
       }else if(this.phase==='generating')this.beginSettling(s,now);
       else if(this.phase==='idle'&&prev&&newTurn(s,prev)){
         this.base=prev;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.beginSettling(s,now);
-      }else if(this.phase==='ready'&&!this.direct&&(!stableSame(s,this.stable)||(this.nativeSource&&unknownTurns(this.stable)&&(!nativeIdleEvidence(s,this.base,this.observedRunning,this.nativeObserved,this.nativeSource))))){
+      }else if(this.phase==='ready'&&!this.direct&&(!stableSame(s,this.stable)||(this.nativeSource&&unknownTurns(this.stable)&&(!nativeIdleEvidence(s,this.base,this.observedRunning,this.nativeObserved,this.nativeSource)))||(this.initialIdleSource&&(!initialIdleEvidence(s,this.initialIdleSource)||s.composer?.editor!==this.stable?.composer?.editor)))){
         // Text or controls can change after the stop button disappears. Re-settle, do not disarm.
         if(newTurn(s,this.stable)){this.base=this.stable;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;}
         this.beginSettling(s,now);
@@ -370,9 +398,11 @@
         // If the safe idle signal was interrupted by a draft, modal, editor
         // remount or another busy sample, restart the full fallback interval.
         if(evidence==='native-stop-idle'&&!nativeIdleEvidence(prev,this.base,this.observedRunning,this.nativeObserved,this.nativeSource))this.since=now;
-        const settle=evidence==='native-stop-idle'?NATIVE_IDLE_SETTLE:['idle-voice','native-completion','initial-completion'].includes(evidence)?FALLBACK_SETTLE:SETTLE;
+        if(evidence==='initial-idle'&&(!initialIdleEvidence(prev,this.initialIdleSource)||s.composer?.editor!==prev?.composer?.editor))this.since=now;
+        const settle=evidence==='initial-idle'?INITIAL_IDLE_SETTLE:evidence==='native-stop-idle'?NATIVE_IDLE_SETTLE:['idle-voice','native-completion','initial-completion'].includes(evidence)?FALLBACK_SETTLE:SETTLE;
         if(evidence&&canSettle(s)&&now-this.since>=settle){this.phase='ready';this.stable=s;this.direct=false;this.reason='';this.freshPending=false;}
         else if(evidence==='native-stop-idle')this.reason=`原生 Stop 已结束 · 空闲确认 ${Math.max(0,Math.ceil((settle-now+this.since)/1000))}s`;
+        else if(evidence==='initial-idle')this.reason=`首次 Goal · 空闲确认 ${Math.max(0,Math.ceil((settle-now+this.since)/1000))}s`;
         else if(now>=this.deadline)this.reason=!evidence?'等待完成证据（Goal/继续保持开启）':!canSettle(s)?'回复已识别，等待输入框恢复':'回复已识别，等待稳定';
       }
     }
@@ -383,9 +413,9 @@
     }
     claim(){if(this.mode==='off'||this.phase!=='ready'||!this.last?.idleSafe)return null;this.phase='claimed';return this.mode==='goal'?this.goal:'继续';}
     sent(now=Date.now()){if(this.phase!=='claimed')return false;this.waitForTurn('',this.last,now);this.count++;return true;}
-    diagnostics(){return diagnostics(this.last,this.base,this.phase,this.observedRunning,this.witness,this.nativeObserved,this.nativeSource,this.last?this.completionEvidence(this.last):'');}
+    diagnostics(){return diagnostics(this.last,this.base,this.phase,this.observedRunning,this.witness,this.nativeObserved,this.nativeSource,this.last?this.completionEvidence(this.last):'')+`\n首次 Goal 待确认: ${this.initialPending?'是':'否'}\n首次空闲确认许可: ${this.initialIdleSource?'是':'否'}\n已提交次数: ${this.count}`;}
     status(){if(this.mode==='off')return this.reason||'自动发送关闭';if(this.last?.blocked==='context'&&this.phase!=='rolling')return this.reason||'上下文耗尽';switch(this.phase){case 'rolling':return '上下文耗尽，续接新聊天…';case 'generating':return '等待本轮生成完成';case 'settling':return this.reason||'确认回复完成…';case 'ready':return this.last?.idleSafe?'等待自动发送':'等待空闲输入框（保留草稿）';case 'claimed':return '准备发送…';case 'awaiting':return this.reason||(this.initialPending?'Goal 已保存，等待本轮回复完成':'已发送，等待生成确认');default:return '等待下一次生成';}}
   }
-  const api={STOP,EDITOR,SEND,ATTACH,SETTLE,FALLBACK_SETTLE,NATIVE_IDLE_SETTLE,END_TIMEOUT,ACK_TIMEOUT,STAGE_TIMEOUT,SEND_GAP,AutoCycle,normalize,readEditor,composer,sample,writeDraft,clearDraft,same,stageDecision,isContextNotice,contextNotice,readTurns,answerEvidence,diagnostics};
+  const api={STOP,EDITOR,SEND,ATTACH,SETTLE,FALLBACK_SETTLE,NATIVE_IDLE_SETTLE,INITIAL_IDLE_SETTLE,END_TIMEOUT,ACK_TIMEOUT,STAGE_TIMEOUT,SEND_GAP,AutoCycle,normalize,readEditor,composer,sample,writeDraft,clearDraft,same,stageDecision,isContextNotice,contextNotice,readTurns,answerEvidence,diagnostics};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else globalThis.CGMAuto=api;
 })();

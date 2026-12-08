@@ -8,11 +8,14 @@ conversation content and DOM fixtures are synthetic, not live-site acceptance.
 """
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
 import shutil
 import threading
 
 from playwright.sync_api import sync_playwright
+
+from browser_goal_helpers import save_goal
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path(os.environ.get("CHATGPTX_SOURCE_DIR", str(ROOT)))
@@ -117,6 +120,21 @@ def prepare(browser, origin, rich=False):
     page = browser.new_page(viewport={"width": 1200, "height": 850})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    # Match manifest all_frames CSS injection in each new iframe document,
+    # including later pane navigation or Goal rollover. Keep the native page's
+    # own markup and editor handlers intact.
+    child_css = json.dumps((SOURCE / "workspace.css").read_text())
+    page.add_init_script("""(() => {
+      if(window===window.top)return;
+      const css=""" + child_css + """;
+      const install=()=>{
+        if(!document.head||document.querySelector('style[data-cgm-fixture-style]'))return;
+        const style=document.createElement('style');style.setAttribute('data-cgm-fixture-style','');
+        style.textContent=css;document.head.append(style);
+      };
+      if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});
+      else install();
+    })();""")
     page.goto(origin + "/c/host")
     page.evaluate("""() => {
       window.fixtureNow=100000;Date.now=()=>window.fixtureNow;
@@ -148,10 +166,7 @@ def prepare(browser, origin, rich=False):
 
 
 def enable_goal(page):
-    page.get_by_role("button", name="单会话 Goal 开关", exact=True).click()
-    dialog = page.get_by_role("dialog", name="设置会话 Goal", exact=True)
-    dialog.get_by_role("textbox", name="Goal 内容", exact=True).fill(GOAL)
-    dialog.locator("button.cgm-primary").click()
+    save_goal(page, GOAL)
 
 
 def finish_rollover(page, errors, case):
@@ -235,8 +250,10 @@ def run():
 
             for rich in (False, True):
                 page, errors = prepare(browser, origin, rich)
-                page.evaluate("fixtureHarness.state.panes[0].frame.contentWindow.contextOnInput=true")
                 enable_goal(page)
+                # The user has already saved Goal from the shared composer.
+                # Raise the notice only when the scheduler stages its own draft.
+                page.evaluate("(()=>{const w=fixtureHarness.state.panes[0].frame.contentWindow;w.contextOnInput=true;w.draftInputs=[];})()")
                 tick(page)
                 check(page, "CGMAuto.readEditor(fixtureHarness.state.panes[0].frame.contentDocument.querySelector('#prompt-textarea')).length>0", "Goal draft was staged")
                 tick(page, 500)

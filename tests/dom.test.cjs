@@ -112,6 +112,13 @@ test('native alert about limits stops automation; plain assistant discussion doe
  const f=autoFixture();f.message.textContent='Discuss rate limit errors in a mathematical example.';assert.equal(Auto.sample(f.doc).blocked,'');
  const alert=new N('div',{role:'alert'},R(350,80,500,50));alert.isConnected=true;alert.textContent="You've reached the limit for your model.";f.main.append(alert);assert.equal(Auto.sample(f.doc).blocked,'limit');assert.equal(Auto.sample(f.doc).idleSafe,false);
 });
+test('extension Goal status and target text cannot be mistaken for native limit or error UI',()=>{
+ for(const [role,text] of [['status','Review a rate limit report'],['alert','生成回复时出现错误']]){
+  const f=autoFixture(),bar=new N('div',{'data-cgm-ignore':'','data-cgm-goal-bar':''},R(340,760,500,30));bar.isConnected=true;
+  const label=new N('span',{role},R(340,760,400,30));label.isConnected=true;label.textContent=text;bar.append(label);f.form.append(bar);
+  assert.equal(Auto.sample(f.doc).blocked,'');assert.equal(Auto.sample(f.doc).idleSafe,true);
+ }
+});
 test('native textarea writer refuses nonempty draft and dispatches one input event',()=>{
  const events=[];class TextArea{constructor(){this._value='';this.tagName='TEXTAREA';this.isConnected=true;}get value(){return this._value;}set value(v){this._value=v;}dispatchEvent(e){events.push(e);}}
  const editor=new TextArea(),doc={defaultView:{HTMLTextAreaElement:TextArea,InputEvent:class{constructor(type,props){this.type=type;Object.assign(this,props);}}}};

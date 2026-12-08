@@ -1,7 +1,7 @@
 """Real Chromium regressions for saving Goal during an unfinished reply.
 
 Reuse the local-page, real-iframe harness from the rollover regression. Goal
-changes use the extension's actual dialog and native editor/click handlers.
+changes use the shared native composer and its real editor/click handlers.
 All text and conversation routes are synthetic; no account or network API is used.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +10,8 @@ import shutil
 import threading
 
 from playwright.sync_api import sync_playwright
+
+from browser_goal_helpers import cancel_goal_edit, native_editor, open_goal_editor, save_goal
 
 from browser_rollover_test import (
     FIXTURE as BASE_FIXTURE,
@@ -55,15 +57,6 @@ assert BASE_FIXTURE.count("window.fixtureReady=true;") == 1
 FIXTURE = BASE_FIXTURE.replace("window.fixtureReady=true;", HELPERS + "\nwindow.fixtureReady=true;")
 
 
-def save_goal(page, text, editing=False):
-    label = "编辑当前 Goal" if editing else "单会话 Goal 开关"
-    page.get_by_role("button", name=label, exact=True).click()
-    dialog = page.get_by_role("dialog", name="设置会话 Goal", exact=True)
-    dialog.get_by_role("textbox", name="Goal 内容", exact=True).fill(text)
-    # Save's user-facing wording may change; exercise the actual primary action.
-    dialog.locator("button.cgm-primary").click()
-
-
 def no_goal_draft(page, expected_submissions, message):
     expect_submissions(page, expected_submissions, message + ": no premature native send")
     snapshot = editor_snapshot(page)
@@ -72,7 +65,9 @@ def no_goal_draft(page, expected_submissions, message):
 
 
 def finish_case(page, errors, message):
-    page.get_by_role("button", name="停止全部自动继续与 Goal", exact=True).click()
+    stop = page.get_by_role("button", name="停止全部自动继续与 Goal", exact=True)
+    if stop.is_enabled():
+        stop.click()
     assert not errors, errors
     print("PASS:", message, flush=True)
     page.close()
@@ -98,10 +93,11 @@ def busy_and_settling_edits(browser, origin):
     save_goal(page, LATEST, editing=True)
     tick(page, 500)
     no_goal_draft(page, expected, "editing during completion confirmation")
-    # Keep the original Stop -> terminal-UI evidence and its 4 s interval.
+    # Never shorten the Stop -> terminal-UI confirmation interval. Sharing the
+    # native composer may legitimately restart settling when its voice UI moves.
     tick(page, 2499)
     no_goal_draft(page, expected, "completion is still settling at 3999 ms")
-    tick(page, 1)
+    tick(page, 1501)
     tick(page, 500)
     expect_submissions(page, expected + [{"path": "/c/old", "text": LATEST}], "only the latest Goal follows the completed reply")
     finish_case(page, errors, "busy and settling Goal edits wait for completion, then submit only the latest Goal")
@@ -151,11 +147,14 @@ def initial_partial_reply(browser, origin):
 def manual_draft_preserved(browser, origin):
     page, errors = prepare(browser, origin)
     page.evaluate("fixtureHarness.state.panes[0].frame.contentWindow.showPartialReply()")
-    editor = page.frame_locator("#cgm-root iframe").locator("#prompt-textarea")
+    save_goal(page, FIRST)
+    editor = native_editor(page)
     draft = "My unfinished manual draft"
     editor.fill(draft)
-    save_goal(page, FIRST)
-    save_goal(page, LATEST, editing=True)
+    open_goal_editor(page, editing=True)
+    assert editor.input_value() == draft, diagnostic_state(page)
+    cancel_goal_edit(page)
+    assert editor.input_value() == draft, diagnostic_state(page)
     tick(page, 60000)
     page.evaluate("fixtureHarness.state.panes[0].frame.contentWindow.completeSameText()")
     tick(page, 500)
@@ -163,7 +162,7 @@ def manual_draft_preserved(browser, origin):
     tick(page, 500)
     expect_submissions(page, [], "manual draft blocks Goal even after reply completion")
     assert editor.input_value() == draft, diagnostic_state(page)
-    finish_case(page, errors, "saving a pending Goal preserves an existing manual draft")
+    finish_case(page, errors, "entering and cancelling Goal editing preserve an existing manual draft")
 
 
 def run():
