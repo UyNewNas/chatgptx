@@ -105,6 +105,14 @@ def expect_submissions(page, expected, message):
         raise AssertionError((message, {"expected": expected, "actual": actual}, diagnostic_state(page)))
 
 
+def editor_snapshot(page):
+    return page.evaluate("""() => {
+      const n=fixtureHarness.state.panes[0].frame.contentDocument.querySelector('#prompt-textarea');
+      return {logical:CGMAuto.readEditor(n),html:n.innerHTML,rendered:n.innerText,
+        textContent:n.textContent,value:typeof n.value==='string'?n.value:null};
+    }""")
+
+
 def prepare(browser, origin, rich=False):
     page = browser.new_page(viewport={"width": 1200, "height": 850})
     errors = []
@@ -245,12 +253,21 @@ def run():
                 # Real trusted interaction cancels extension ownership, even if
                 # the user's final text happens to equal the staged Goal.
                 editor.click()
-                editor.fill(text)
+                # In the rich-editor case the staged Goal already has native
+                # paragraph structure. Clicking takes ownership without using
+                # Playwright fill to rewrite that structure.
+                if not rich:
+                    editor.fill(text)
+                before = editor_snapshot(page)
+                if before["logical"] != text:
+                    raise AssertionError(("manual draft starts with the expected literal text", {"expected": text, "before": before}, diagnostic_state(page)))
                 page.evaluate("fixtureHarness.state.panes[0].frame.contentWindow.showNotice('english')")
                 tick(page, 500)
                 tick(page, 60000)
                 check(page, "fixtureHarness.state.panes[0].frame===fixtureOldFrame && fixtureSubmissions.length===0", "manual interaction blocks navigation and automatic send")
-                assert (editor.inner_text() if rich else editor.input_value()) == text
+                after = editor_snapshot(page)
+                if after["logical"] != text or after["html"] != before["html"] or after["value"] != before["value"]:
+                    raise AssertionError(("manual draft text and DOM are preserved exactly", {"expected": text, "before": before, "after": after}, diagnostic_state(page)))
                 assert not errors, errors
                 print("PASS: a manually owned draft is preserved, including unchanged Goal text; no navigation or send", flush=True)
                 page.close()
