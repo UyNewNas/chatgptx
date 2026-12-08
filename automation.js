@@ -14,7 +14,7 @@
   const ERROR=/rate limit|too many requests|temporarily (?:limited|restricted|unavailable)|usage limit|message limit|(?:reached|exceeded).{0,50}(?:limit|quota)|limit for (?:this|your)|临时限制|达到.{0,12}(?:上限|限制)|请求过多|用量限制/i;
   // Context-length exhaustion is different from model usage/rate limits.
   const USAGE=/rate limit|too many requests|temporarily (?:limited|restricted|unavailable)|usage limit|message limit|(?:message|usage|request|model) quota|limit for (?:this|your) model|临时限制|请求过多|用量限制|模型.{0,8}(?:使用|用量|次数).{0,8}(?:上限|限制)|消息次数/i;
-  const CONTEXT=/(?:(?:maximum|max(?:imum)? allowed|length limit).{0,65}(?:length|conversation|chat|context)|(?:conversation|chat|context).{0,65}(?:maximum length|length limit|too long|full|exhausted|context window|limit on length)|(?:context window|context length).{0,40}(?:limit|exceeded|insufficient|full)|(?:maximum|exceeded).{0,30}context (?:window|length)|(?:对话|聊天|会话|上下文).{0,28}(?:最大长度|长度上限|长度限制|字数上限|过长|太长|已满|不足|耗尽|容量上限|达到上限|空间不足)|(?:达到|超出|超过).{0,18}(?:对话|聊天|会话|上下文).{0,10}(?:长度|上限|限制)|(?:對話|聊天|會話|上下文).{0,28}(?:最大長度|長度上限|過長|太長|已滿|不足|耗盡|達到上限)|(?:会話|チャット|コンテキスト).{0,35}(?:最大長|上限|長すぎ|不足))/i;
+  const CONTEXT=/(?:(?:maximum|max(?:imum)? allowed|length limit).{0,65}(?:length|conversation|chat|context)|(?:conversation|chat|context).{0,65}(?:maximum length|length limit|too long|full|exhausted|context window|limit on length)|(?:context window|context length).{0,40}(?:limit|exceeded|insufficient|full)|(?:maximum|exceeded).{0,30}context (?:window|length)|(?:对话|聊天|会话|上下文).{0,28}(?:最大长度|长度上限|长度限制|字数上限|过长|太长|已满|不足|耗尽|容量上限|(?:已)?达(?:到)?上限|空间不足)|(?:达到|超出|超过).{0,18}(?:对话|聊天|会话|上下文).{0,10}(?:长度|上限|限制)|(?:對話|聊天|會話|上下文).{0,28}(?:最大長度|長度上限|長度限制|過長|太長|已滿|不足|耗盡|(?:已)?達(?:到)?上限)|(?:会話|チャット|コンテキスト).{0,35}(?:最大長|上限|長すぎ|不足))/i;
   const NEW_CHAT=/(?:(?:start(?:ing)?|open(?:ing)?|create(?:ing)?|begin(?:ning)?).{0,30}(?:a\s+)?new (?:chat|conversation)|(?:开始|重新开始|开启|打开|新建|创建|另开|另起|发起|切换到).{0,12}(?:新(?:的)?(?:聊天|对话|会话)|一个(?:聊天|对话|会话))|(?:開始|重新開始|開啟|打開|新建|建立|另開).{0,12}(?:新(?:的)?(?:聊天|對話|會話)|一個(?:聊天|對話|會話))|(?:新建|创建|另开|另起|建立|另開|重新开始|重新開始)(?:一个|一個)?(?:聊天|对话|会话|對話|會話)|新しい(?:チャット|会話).{0,18}(?:開始|始め|開))/i;
   const NOTICE='[role="alert"], [role="status"], [data-testid*="error" i], [data-testid*="warning" i], [data-testid*="context-limit" i], [data-testid*="conversation-limit" i]';
   const FAILED=/something went wrong|error (?:generating|occurred|processing)|failed to generate|network error|unable to generate|generation failed|生成.{0,12}(?:出错|失败)|网络错误|出现错误|出了点问题|发生错误|回复中断/i;
@@ -90,22 +90,32 @@
     const attachments=all(form,ATTACH).some(visible)||all(form,'input[type="file"]').some(n=>n.files?.length)||all(form,'[aria-busy="true"]').some(visible)||all(form,'img').some(visible);
     return {editor,form,send,attachments,draft:readEditor(editor)};
   }
-  function isContextNotice(text){const t=normalize(text).replace(/\s+/g,' ');return !!t&&t.length<=600&&!USAGE.test(t)&&CONTEXT.test(t)&&NEW_CHAT.test(t);}
-  // Prefer native notice elements. The fallback handles plain banners in the last
-  // part of main, excluding message prose, navigation, editors and code blocks.
-  function contextNotice(doc,user,assistant){
+  function isContextExhaustion(text){const t=normalize(text).replace(/\s+/g,' ');return !!t&&t.length<=600&&!USAGE.test(t)&&CONTEXT.test(t);}
+  function isContextNotice(text){const t=normalize(text).replace(/\s+/g,' ');return isContextExhaustion(t)&&NEW_CHAT.test(t);}
+  const NOTICE_EXCLUDED='[data-message-author-role], nav, aside, [role="navigation"], [role="menu"], [contenteditable="true"], textarea, input, pre, code, .markdown, [data-cgm-ignore]';
+  const NOTICE_TURN=TURN+', article';
+  function latestNoticeTurn(doc,fallback=null){
+    const main=doc.querySelector('#main, main, [role="main"], [data-testid="chat-container"]');
+    // Native failures must also block the 0/0 idle fallback: a turn wrapper
+    // can exist even when none of its user/assistant roles are recognizable.
+    return main?all(main,NOTICE_TURN+', '+ROLE).findLast(n=>n===fallback||(visible(n)&&!n.closest(NOTICE_EXCLUDED)&&!n.parentElement?.closest(NOTICE_TURN)))||fallback:fallback;
+  }
+  function currentNotice(n,latest){const turn=n.closest(NOTICE_TURN+', [data-message-author-role]');return !turn||!!latest&&(turn===latest||latest.contains(turn));}
+  // Native failure cards can be siblings of the message body INSIDE its turn.
+  // Keep the outer turn distinct from authored prose, and accept only the latest
+  // turn's UI. Plain cards inside a turn also need a usable new-chat action.
+  function contextNotice(doc,user,assistant,currentTurn=null){
     const main=doc.querySelector('#main, main, [role="main"], [data-testid="chat-container"]');if(!main)return false;
-    const excluded='nav, aside, [role="navigation"], [role="menu"], [contenteditable="true"], textarea, input, pre, code, .markdown, [data-cgm-ignore]';
-    const author='[data-message-author-role], '+TURN;
-    const safe=n=>visible(n)&&!n.closest(excluded)&&!n.querySelector('[data-message-author-role], [contenteditable="true"], textarea, input, nav, aside');
+    const safe=n=>visible(n)&&!n.closest(NOTICE_EXCLUDED)&&!n.querySelector('[data-message-author-role], .markdown, pre, code, [contenteditable="true"], textarea, input, nav, aside');
+    const latest=currentTurn||latestNoticeTurn(doc,assistant||user);
+    const newChatAction=n=>all(n,'button, a[href], [role="button"]').some(b=>visible(b)&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'&&!b.closest(NOTICE_EXCLUDED)&&NEW_CHAT.test(normalize(b.innerText||b.textContent||b.getAttribute('aria-label'))));
     for(const n of all(doc,NOTICE)){
-      if(!isContextNotice(n.textContent)||!safe(n)||n.closest('[data-message-author-role="user"], [data-turn="user"], [data-turn-role="user"]'))continue;
-      const turn=n.closest(author);if(turn&&!turn.contains(user)&&!turn.contains(assistant)&&turn!==user&&turn!==assistant)continue;
+      if(!isContextNotice(n.textContent)||!safe(n)||!currentNotice(n,latest))continue;
       if(isContextNotice(n.innerText||n.textContent))return true;
     }
-    for(const n of all(main,'div, p, span').slice(-300)){
-      if(n.closest('[data-message-author-role], '+OUTER)||!isContextNotice(n.textContent)||!safe(n))continue;
-      const turn=n.closest(author);if(turn&&!turn.contains(user)&&!turn.contains(assistant))continue;
+    for(const n of all(main,'div, p, span, section').slice(-300)){
+      if(!isContextNotice(n.textContent)||!safe(n)||!currentNotice(n,latest))continue;
+      if(n.closest(NOTICE_TURN)&&!newChatAction(n))continue;
       if(isContextNotice(n.innerText||n.textContent))return true;
     }
     return false;
@@ -123,13 +133,16 @@
     const finalAction=!!(tail&&a.body&&turnFinal(a));
     const replyControl=tail?finalControl(a):null;
     const voiceIdle=!!(c&&first(c.form,VOICE_IDLE));
-    let blocked=contextNotice(doc,user,assistant)?'context':'';
+    const latestNotice=latestNoticeTurn(doc,turns.at(-1)?.root);
+    let blocked=contextNotice(doc,user,assistant,latestNotice)?'context':'';
     for(const n of all(doc,NOTICE)){
       if(!visible(n)||n.closest('.markdown, pre, code, [data-message-author-role="user"], textarea, [contenteditable="true"]'))continue;
       const t=normalize(n.innerText||n.textContent);if(!t||t.length>1200)continue;
-      const turn=n.closest(TURN)||n.closest('[data-message-author-role]');
-      if(turn&&!turn.contains(assistant)&&!turn.contains(user)&&turn!==assistant&&turn!==user)continue;
-      if(isContextNotice(t))continue;
+      if(!currentNotice(n,latestNotice))continue;
+      // A native banner can put the warning in an alert and "Start a new chat"
+      // in a sibling button. Once their safe container proves context exhaustion,
+      // do not reinterpret its warning-only child as a model usage limit.
+      if(isContextNotice(t)||(blocked==='context'&&isContextExhaustion(t)))continue;
       if(USAGE.test(t)||(n.matches('[role="alert"], [data-testid*="error" i]')&&ERROR.test(t))){blocked='limit';break;}if(n.matches('[role="alert"], [data-testid*="error" i]')&&FAILED.test(t))blocked='error';
     }
     // A plain Retry/Regenerate action can belong to a successful reply.
@@ -141,22 +154,26 @@
     return {pageDoc:doc,pagePath:doc.location?.pathname||'',running,nativeStop,streaming,assistantRoot:a?.root||null,userRoot:u?.root||null,replyControl,user:u?.stamp||'',assistant:a?.stamp||'',userKey:u?.key||'',assistantKey:a?.key||'',userOrder:u?.order??null,assistantOrder:a?.order??null,userCount:turns.filter(t=>t.role==='user').length,assistantCount:turns.filter(t=>t.role==='assistant').length,tailAssistant:!!tail,assistantBody:!!a?.body,finalAction,voiceIdle,hasAnswer:answer,blocked,migrationSafe,contextSafe:editorOK&&!modal&&!c.attachments,
       idleSafe:editorOK&&!modal&&!c.attachments&&!c.draft&&!running&&!blocked,draft:c?.draft||'',composer:c};
   }
-  function writeDraft(doc,editor,text){
-    if(!editor?.isConnected||readEditor(editor))return false;
+  function replaceDraft(doc,editor,text,expected){
+    if(!editor?.isConnected||readEditor(editor)!==expected)return false;
     try{
       const win=doc.defaultView;
       if(editor.tagName==='TEXTAREA')Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype,'value').set.call(editor,text);
       else if(editor.isContentEditable){
-        // Do not focus a background iframe or replace any existing user draft.
+        // Do not focus a background iframe. Only replace the expected draft.
         // Native ProseMirror observes the DOM mutation and receives the input event.
         const fragment=doc.createDocumentFragment();
         for(const line of text.split('\n')){const p=doc.createElement('p');if(line)p.textContent=line;else p.append(doc.createElement('br'));fragment.append(p);}
         editor.replaceChildren(fragment);
       }else return false;
-      editor.dispatchEvent(new win.InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:text}));
+      editor.dispatchEvent(new win.InputEvent('input',{bubbles:true,composed:true,inputType:text?'insertText':'deleteContentBackward',data:text||null}));
       return true;
     }catch{return false;}
   }
+  function writeDraft(doc,editor,text){return replaceDraft(doc,editor,text,'');}
+  // Call only while retaining the unsent staging job. Trusted user interaction
+  // relinquishes that ownership in content.js, even if the text is unchanged.
+  function clearDraft(doc,editor,expectedText){const expected=normalize(expectedText);return !!expected&&editor?.ownerDocument===doc&&replaceDraft(doc,editor,'',expected);}
   // Staging a draft naturally replaces the idle voice button with Send.
   // Only compare completion controls while settling, not in stageDecision.
   const latestSame=(a,b,role)=>{
@@ -338,6 +355,6 @@
     diagnostics(){return diagnostics(this.last,this.base,this.phase,this.observedRunning,this.witness,this.nativeObserved,this.nativeSource);}
     status(){if(this.mode==='off')return this.reason||'自动发送关闭';if(this.last?.blocked==='context'&&this.phase!=='rolling')return this.reason||'上下文耗尽';switch(this.phase){case 'rolling':return '上下文耗尽，续接新聊天…';case 'generating':return '等待本轮生成完成';case 'settling':return this.reason||'确认回复完成…';case 'ready':return this.last?.idleSafe?'等待自动发送':'等待空闲输入框（保留草稿）';case 'claimed':return '准备发送…';case 'awaiting':return this.reason||'已发送，等待生成确认';default:return '等待下一次生成';}}
   }
-  const api={STOP,EDITOR,SEND,ATTACH,SETTLE,FALLBACK_SETTLE,NATIVE_IDLE_SETTLE,END_TIMEOUT,ACK_TIMEOUT,STAGE_TIMEOUT,SEND_GAP,AutoCycle,normalize,readEditor,composer,sample,writeDraft,same,stageDecision,isContextNotice,contextNotice,readTurns,answerEvidence,diagnostics};
+  const api={STOP,EDITOR,SEND,ATTACH,SETTLE,FALLBACK_SETTLE,NATIVE_IDLE_SETTLE,END_TIMEOUT,ACK_TIMEOUT,STAGE_TIMEOUT,SEND_GAP,AutoCycle,normalize,readEditor,composer,sample,writeDraft,clearDraft,same,stageDecision,isContextNotice,contextNotice,readTurns,answerEvidence,diagnostics};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else globalThis.CGMAuto=api;
 })();

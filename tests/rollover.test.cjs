@@ -13,10 +13,15 @@ function harness(){
  let time=10000;const calls=[];
  class Clock extends Date{static now(){return time;}}
  const doc=(sample,title='ChatGPT')=>({title,sample,documentElement:{},addEventListener(){},removeEventListener(){}});
- const setFrame=(f,url,sample)=>{f.contentDocument=doc(sample);f.contentWindow={location:{origin:ORIGIN,href:url}};};
+ const setFrame=(f,url,sample)=>{f.contentDocument=doc(sample);f.contentDocument.location={pathname:new URL(url).pathname};f.contentWindow={location:{origin:ORIGIN,href:url}};};
  function frame(){return {isConnected:true,style:{},setAttribute(){},addEventListener(){},replaceWith(next){calls.push(['replace',next]);this.isConnected=false;},set src(url){calls.push(['navigate',url]);setFrame(this,url,{...blank});}};}
  const parent={};parent.top=parent;
- const c={window:parent,document:{createElement:()=>frame()},CGMCore:{...Core,LoadQueue:class extends Core.LoadQueue{constructor(){super({clock:()=>time,gap:15000});}}},CGMDom:{findChatLayout:()=>null,loadError:()=>null,ready:()=>true},CGMAuto:{...Auto,sample:d=>d.sample,writeDraft:(d,e,text)=>{d.sample={...d.sample,draft:text,idleSafe:false,composer:{editor:e,send:{disabled:false,getAttribute:()=>null,click:()=>{calls.push(['submit',text]);d.sample={...blank,user:'new-u1',running:true,idleSafe:false};}}}};return true;}},Date:Clock,console};
+ const c={window:parent,document:{createElement:()=>frame()},CGMCore:{...Core,LoadQueue:class extends Core.LoadQueue{constructor(){super({clock:()=>time,gap:15000});}}},CGMDom:{findChatLayout:()=>null,loadError:()=>null,ready:()=>true},CGMAuto:{...Auto,sample:d=>({...d.sample,pageDoc:d,pagePath:d.location?.pathname||d.sample.pagePath||''}),writeDraft:(d,e,text)=>{e.value=text;d.sample={...d.sample,draft:text,idleSafe:false,composer:{editor:e,send:{disabled:false,getAttribute:()=>null,click:()=>{calls.push(['submit',text]);d.sample={...blank,user:'new-u1',running:true,idleSafe:false};}}}};return true;},clearDraft:(d,e,text)=>{
+   // Native-editor adapter: orchestration must still own the exact editor/text.
+   // The real editor mutation and input event are exercised by the DOM fixtures.
+   if(d.sample.composer?.editor!==e||d.sample.draft!==text||e.value!==text)return false;
+   e.value='';calls.push(['clear',text]);d.sample={...d.sample,draft:'',migrationSafe:!d.sample.running&&!d.sample.composer.attachments,idleSafe:!d.sample.blocked&&!d.sample.running&&!d.sample.composer.attachments};return true;
+ }},Date:Clock,console};
  vm.createContext(c);const source=fs.readFileSync(path.join(__dirname,'../content.js'),'utf8');const at=source.indexOf('  bootPromise=boot();');assert.ok(at>0);
  vm.runInContext(source.slice(0,at)+`\nupdateControls=()=>{};updateAutomationControls=()=>{};save=()=>{};applyChildLayout=()=>{};globalThis.h={state,queue,scheduleRollover,pump,syncFrame,stopPaneAuto,stopAllAuto,observeAutomation,attachFrameDoc};})();`,c);
  const h=c.h;h.state.enabled=true;const p={id:1,url:ORIGIN+'/c/old',title:'Old',status:'ready',auto:new Auto.AutoCycle(),frame:frame(),previousChat:null,rollover:null,notice:{},noticeText:{},retry:{},dismiss:{},doc:null};setFrame(p.frame,p.url,{...oldSample});p.doc=p.frame.contentDocument;h.state.panes=[p];p.auto.observe({...oldSample},time);p.auto.enable('goal',goal,time);p.auto.observe({...oldSample},time);time+=Auto.SETTLE;p.auto.observe({...oldSample},time);
@@ -40,6 +45,40 @@ test('actual migration refuses a redirected history page and stops safely at tim
 });
 test('actual frame remount keeps an opted-in Goal on the same chat but not an unrelated chat',()=>{
  const {h,p,setFrame}=harness();const old=p.doc;setFrame(p.frame,p.url,{...oldSample});h.attachFrameDoc(p,p.frame.contentDocument,p.url);assert.notEqual(p.doc,old);assert.equal(p.auto.mode,'goal');setFrame(p.frame,ORIGIN+'/c/different',{...blank});h.attachFrameDoc(p,p.frame.contentDocument,ORIGIN+'/c/different');assert.equal(p.auto.mode,'off');
+});
+test('context notice during owned Goal staging clears only that draft and resumes it once in the new chat',()=>{
+ const {h,p,calls,tick,now}=harness();p.auto.reset();p.doc.sample={...blank,user:'old-user',assistant:'old-answer',hasAnswer:true,composer:{editor:{}}};p.auto.observe(p.doc.sample,now());p.auto.enable('goal',goal,now());
+ h.observeAutomation();assert.equal(p.auto.phase,'claimed');assert.equal(p.doc.sample.draft,goal);
+ p.doc.sample={...p.doc.sample,blocked:'context',migrationSafe:false,idleSafe:false};tick(500);h.observeAutomation();
+ assert.equal(p.doc.sample.draft,'');assert.equal(calls.filter(x=>x[0]==='submit').length,0);assert.equal(p.auto.goal,goal);
+ tick(Auto.SETTLE);h.observeAutomation();assert.equal(p.status,'queued');tick(15000);h.pump();assert.equal(p.status,'loading');assert.equal(p.previousChat,ORIGIN+'/c/old');
+ h.syncFrame(p);tick(2000);h.syncFrame(p);p.doc.sample={...blank,composer:{editor:{}}};h.observeAutomation();tick(500);h.observeAutomation();
+ assert.deepEqual(calls.filter(x=>x[0]==='clear'),[['clear',goal]]);assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit',goal]]);assert.equal(p.auto.goal,goal);assert.equal(p.auto.mode,'goal');
+ tick(60000);h.observeAutomation();assert.equal(calls.filter(x=>x[0]==='submit').length,1);
+});
+test('context rollover leaves a pre-existing user draft intact',()=>{
+ const {h,p,calls,tick,now}=harness(),draft='这是尚未发送的手动草稿';p.auto.reset();p.doc.sample={...blank,draft,idleSafe:false,migrationSafe:false,composer:{editor:{value:draft}}};p.auto.observe(p.doc.sample,now());p.auto.enable('goal',goal,now());h.observeAutomation();
+ p.doc.sample={...p.doc.sample,blocked:'context'};tick(500);h.observeAutomation();tick(60000);h.observeAutomation();h.pump();
+ assert.equal(p.doc.sample.draft,draft);assert.equal(p.doc.sample.composer.editor.value,draft);assert.equal(p.auto.mode,'goal');assert.equal(p.status,'ready');assert.equal(calls.length,0);
+});
+test('context rollover never clears an edited Goal draft or a replacement editor',()=>{
+ for(const replace of [false,true]){
+  const {h,p,calls,tick,now}=harness();p.auto.reset();p.doc.sample={...blank,composer:{editor:{}}};p.auto.observe(p.doc.sample,now());p.auto.enable('goal',goal,now());h.observeAutomation();
+  const draft=replace?goal:'手动修改过的 Goal';const editor=replace?{value:draft}:p.doc.sample.composer.editor;editor.value=draft;
+  p.doc.sample={...p.doc.sample,composer:{...p.doc.sample.composer,editor},draft,blocked:'context',migrationSafe:false,idleSafe:false};tick(500);h.observeAutomation();tick(60000);h.observeAutomation();h.pump();
+  assert.equal(p.doc.sample.draft,draft);assert.equal(editor.value,draft);assert.equal(p.auto.mode,'goal');assert.equal(p.status,'ready');assert.equal(calls.length,0);
+ }
+});
+test('authorized fresh-chat document replacement during readiness keeps Goal and submits once',()=>{
+ const {h,p,calls,tick,now,setFrame}=harness();h.scheduleRollover(p,p.doc.sample,now());tick(15000);h.pump();h.syncFrame(p);const first=p.doc;
+ setFrame(p.frame,ORIGIN+'/',{...blank});h.syncFrame(p);assert.notEqual(p.doc,first);assert.equal(p.auto.mode,'goal');assert.equal(p.auto.phase,'rolling');assert.equal(p.status,'loading');
+ tick(1999);h.syncFrame(p);assert.equal(p.status,'loading');tick(1);h.syncFrame(p);assert.equal(p.status,'ready');assert.equal(p.auto.goal,goal);
+ p.doc.sample={...blank,composer:{editor:{}}};h.observeAutomation();tick(500);h.observeAutomation();assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit',goal]]);assert.equal(p.auto.mode,'goal');
+});
+test('a document replacement on an unrelated blank route cannot inherit the rollover Goal',()=>{
+ const {h,p,calls,tick,now,setFrame}=harness();h.scheduleRollover(p,p.doc.sample,now());tick(15000);h.pump();h.syncFrame(p);
+ setFrame(p.frame,ORIGIN+'/g/unrelated',{...blank});h.syncFrame(p);tick(2000);h.syncFrame(p);h.observeAutomation();
+ assert.equal(p.auto.mode,'off');assert.equal(p.rollover,null);assert.equal(calls.filter(x=>x[0]==='submit').length,0);
 });
 test('actual content scheduler repeats Goal after missed busy state with unchanged user fingerprint',()=>{
  const {h,p,calls,tick,now}=harness();p.auto.reset();const modern=n=>({...blank,user:'same',assistant:'answer-'+n,userCount:1,assistantCount:n,assistantKey:'answer-id-'+n,tailAssistant:true,assistantBody:true,finalAction:true,voiceIdle:true,hasAnswer:true,composer:{editor:{}}});

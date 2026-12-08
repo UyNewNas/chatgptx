@@ -84,6 +84,7 @@ python -m playwright install chromium
 python tests/browser_completion_test.py
 python tests/browser_pro_completion_test.py
 python tests/browser_native_idle_test.py
+python tests/browser_rollover_test.py
 ```
 
 These fixtures do not log into ChatGPT or send real messages. The full-extension local-navigation test is in `tests/browser_test.py` and requires an environment that permits local Chromium navigation.

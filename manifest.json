@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT 多会话工作台",
-  "version": "2.3.3",
+  "version": "2.3.4",
   "description": "多选原生侧栏会话、独立分屏、串行加载、自动继续与独立 Goal 循环及上下文耗尽续接。",
   "minimum_chrome_version": "120",
   "permissions": [

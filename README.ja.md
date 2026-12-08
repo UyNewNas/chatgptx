@@ -84,6 +84,7 @@ python -m playwright install chromium
 python tests/browser_completion_test.py
 python tests/browser_pro_completion_test.py
 python tests/browser_native_idle_test.py
+python tests/browser_rollover_test.py
 ```
 
 これらのテストでは ChatGPT にログインせず、実際のメッセージも送信しません。拡張機能全体のローカルナビゲーションテストは `tests/browser_test.py` にあり、ローカル Chromium のナビゲーションが許可された環境が必要です。

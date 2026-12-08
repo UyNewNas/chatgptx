@@ -110,8 +110,13 @@ const exhausted=(extra={})=>s('u9','a9',{blocked:'context',idleSafe:false,migrat
 const fresh=(extra={})=>s('','',{hasAnswer:false,...extra});
 test('recognize explicit context exhaustion, not ordinary usage limits or generic chat suggestions',()=>{
  const {isContextNotice}=require('../automation.js');
- for(const text of ["You've reached the maximum length for this conversation, but you can keep talking by starting a new chat.","This conversation has reached its maximum length. Please start a new chat.","Maximum conversation length reached. Start a new conversation.",'此对话已达到最大长度，但你可以通过开始新的聊天继续对话。','上下文不足，请重新开始一个聊天。','当前会话过长，请新建聊天继续。','此對話已達到最大長度，請開始新的聊天。'])assert.ok(isContextNotice(text),text);
+ for(const text of ["You've reached the maximum length for this conversation, but you can keep talking by starting a new chat.","This conversation has reached its maximum length. Please start a new chat.","Maximum conversation length reached. Start a new conversation.",'此对话已达到最大长度，但你可以通过开始新的聊天继续对话。','你已达到此对话的长度上限，你可以开始新聊天以继续对话。','上下文不足，请重新开始一个聊天。','当前会话过长，请新建聊天继续。','此對話已達到最大長度，請開始新的聊天。'])assert.ok(isContextNotice(text),text);
  for(const text of ['Please start a new chat.','This conversation discusses context length.','You have reached the usage limit. Start a new chat.','Rate limit reached. This conversation is too long. Start a new chat.','临时限制，当前会话过长，请新建聊天。','当前上下文不足','模型使用次数已达上限，请开启新聊天。'])assert.equal(isContextNotice(text),false,text);
+});
+test('recognize Chinese length-exhaustion wording with 已达 instead of 达到',()=>{
+ const {isContextNotice}=require('../automation.js');
+ for(const text of ['此对话的长度已达上限，你可以开始新的聊天以继续对话。','此對話的長度已達上限，請開始新的聊天以繼續對話。'])assert.equal(isContextNotice(text),true,text);
+ for(const text of ['模型使用次数已达上限，请开始新的聊天。','消息次数已达上限，请开始新的聊天。','此对话尚可继续，请开始新的聊天。'])assert.equal(isContextNotice(text),false,text);
 });
 test('Goal survives context exhaustion and sends once after confirmed blank chat, then continues across five rounds',()=>{
  const a=new AutoCycle(),g='保持 F 公式边界\n继续';start(a,'goal',g);assert.equal(a.claim(),g);a.sent(10);a.observe(exhausted(),100);assert.equal(a.mode,'goal');assert.equal(a.rolloverReady(100+SETTLE-1),false);a.observe(exhausted(),100+SETTLE);assert.equal(a.beginRollover(100+SETTLE),true);assert.equal(a.mode,'goal');assert.equal(a.goal,g);assert.equal(a.claim(),null);assert.equal(a.beginRollover(100+SETTLE),false);

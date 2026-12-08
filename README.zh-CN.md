@@ -84,6 +84,7 @@ python -m playwright install chromium
 python tests/browser_completion_test.py
 python tests/browser_pro_completion_test.py
 python tests/browser_native_idle_test.py
+python tests/browser_rollover_test.py
 ```
 
 这些测试不登录 ChatGPT，也不发送真实消息。完整扩展的本地导航测试位于 `tests/browser_test.py`，需要允许本地 Chromium 导航的环境。

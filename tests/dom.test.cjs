@@ -117,6 +117,24 @@ test('native textarea writer refuses nonempty draft and dispatches one input eve
  const editor=new TextArea(),doc={defaultView:{HTMLTextAreaElement:TextArea,InputEvent:class{constructor(type,props){this.type=type;Object.assign(this,props);}}}};
  editor.value='existing draft';assert.equal(Auto.writeDraft(doc,editor,'继续'),false);assert.equal(editor.value,'existing draft');editor.value='';assert.equal(Auto.writeDraft(doc,editor,'Goal\nline 2'),true);assert.equal(editor.value,'Goal\nline 2');assert.equal(events.length,1);assert.equal(events[0].type,'input');
 });
+test('retracting an unchanged staged textarea draft clears it through one native input event',()=>{
+ const events=[];class TextArea{constructor(){this._value='';this.tagName='TEXTAREA';this.isConnected=true;}get value(){return this._value;}set value(v){this._value=v;}dispatchEvent(e){events.push(e);}}
+ const doc={defaultView:{HTMLTextAreaElement:TextArea,InputEvent:class{constructor(type,props){this.type=type;Object.assign(this,props);}}}},editor=new TextArea();editor.ownerDocument=doc;
+ editor.value='Goal\r\nline 2';assert.equal(Auto.clearDraft(doc,editor,'Goal\nline 2'),true);assert.equal(editor.value,'');assert.equal(events.length,1);assert.equal(events[0].type,'input');assert.equal(events[0].bubbles,true);
+ assert.equal(Auto.clearDraft(doc,editor,'Goal\nline 2'),false);assert.equal(events.length,1);
+});
+test('staged draft retraction preserves edited, foreign, detached and unowned empty drafts',()=>{
+ for(const scenario of ['edited','foreign','detached','empty-expected','empty-draft']){
+  const events=[];class TextArea{constructor(){this._value='';this.tagName='TEXTAREA';this.isConnected=true;}get value(){return this._value;}set value(v){this._value=v;}dispatchEvent(e){events.push(e);}}
+  const doc={defaultView:{HTMLTextAreaElement:TextArea,InputEvent:class{constructor(type,props){this.type=type;Object.assign(this,props);}}}},editor=new TextArea();editor.ownerDocument=doc;editor.value='Goal';let expected='Goal';
+  if(scenario==='edited')editor.value='Goal with my edits';
+  if(scenario==='foreign')editor.ownerDocument={};
+  if(scenario==='detached')editor.isConnected=false;
+  if(scenario==='empty-expected')expected=' \n ';
+  if(scenario==='empty-draft')editor.value='';
+  const before=editor.value;assert.equal(Auto.clearDraft(doc,editor,expected),false,scenario);assert.equal(editor.value,before,scenario);assert.equal(events.length,0,scenario);
+ }
+});
 
 test('normal Retry action after successful response is not a generation error',()=>{
  const f=autoFixture(),retry=new N('button',{'data-testid':'retry-button','aria-label':'Retry'},R(400,300,40,20));retry.isConnected=true;retry.textContent='重试';f.message.append(retry);
@@ -132,6 +150,34 @@ test('native context-exhaustion alert permits safe rollover, including when comp
  const f=autoFixture(),alert=new N('div',{role:'alert'},R(350,350,500,60));alert.isConnected=true;alert.textContent=CTX;f.main.append(alert);f.editor.disabled=true;
  let sample=Auto.sample(f.doc);assert.equal(sample.blocked,'context');assert.equal(sample.migrationSafe,true);assert.equal(sample.idleSafe,false);
  f.form.children=[];sample=Auto.sample(f.doc);assert.equal(sample.blocked,'context');assert.equal(sample.migrationSafe,true);
+});
+test('Chinese length-exhaustion alert stops sends to the old chat and keeps Goal ready for rollover',()=>{
+ const f=autoFixture(),cycle=new Auto.AutoCycle(),goal='继续完成当前任务';
+ cycle.observe(Auto.sample(f.doc),0);cycle.enable('goal',goal,0);
+ const alert=new N('div',{role:'alert'},R(350,350,500,60));alert.isConnected=true;alert.textContent='此对话的长度已达上限，你可以开始新的聊天以继续对话。';f.main.append(alert);
+ const sample=Auto.sample(f.doc);assert.equal(sample.blocked,'context');assert.equal(sample.idleSafe,false);
+ cycle.observe(sample,100);assert.equal(cycle.claim(),null);assert.equal(cycle.mode,'goal');assert.equal(cycle.goal,goal);
+ cycle.observe(Auto.sample(f.doc),100+Auto.SETTLE);assert.equal(cycle.beginRollover(100+Auto.SETTLE),true);
+});
+test('context warning with a separate new-chat action is not reclassified as a usage limit',()=>{
+ for(const tag of ['div','section'])for(const [warning,action] of [["You've reached the length limit for this conversation.",'Start a new chat'],['已达到此对话的长度上限。','开始新聊天']]){
+  const f=autoFixture(),cycle=new Auto.AutoCycle(),goal='继续完成当前任务';
+  cycle.observe(Auto.sample(f.doc),0);cycle.enable('goal',goal,0);
+  const banner=new N(tag,{},R(350,350,500,90)),alert=new N('div',{role:'alert'},R(350,350,500,50)),button=new N('button',{},R(350,410,140,30));
+  for(const n of [banner,alert,button])n.isConnected=true;
+  // This lightweight fixture sets aggregate parent text explicitly.
+  alert.textContent=warning;button.textContent=action;banner.textContent=warning+' '+action;banner.append(alert,button);f.main.append(banner);
+  const sample=Auto.sample(f.doc);assert.equal(sample.blocked,'context',tag+': '+warning);assert.equal(sample.idleSafe,false);
+  cycle.observe(sample,100);assert.equal(cycle.mode,'goal');assert.equal(cycle.goal,goal);assert.equal(cycle.claim(),null);
+  cycle.observe(Auto.sample(f.doc),100+Auto.SETTLE);assert.equal(cycle.beginRollover(100+Auto.SETTLE),true);
+ }
+});
+test('a new-chat action beside a native usage limit must still stop Goal',()=>{
+ const f=autoFixture(),cycle=new Auto.AutoCycle();cycle.observe(Auto.sample(f.doc),0);cycle.enable('goal','继续完成当前任务',0);
+ const banner=new N('div',{},R(350,350,500,90)),alert=new N('div',{role:'alert'},R(350,350,500,50)),button=new N('button',{},R(350,410,140,30));
+ for(const n of [banner,alert,button])n.isConnected=true;
+ alert.textContent='模型使用次数已达到上限。';button.textContent='开始新聊天';banner.textContent='模型使用次数已达到上限。 开始新聊天';banner.append(alert,button);f.main.append(banner);
+ const sample=Auto.sample(f.doc);assert.equal(sample.blocked,'limit');cycle.observe(sample,100);assert.equal(cycle.mode,'off');assert.equal(cycle.beginRollover(100+Auto.SETTLE),false);
 });
 test('plain context banner outside the generated message body is recognised, prose and draft are not',()=>{
  const f=autoFixture();f.message.textContent=CTX;assert.equal(Auto.sample(f.doc).blocked,'');f.editor.value=CTX;assert.equal(Auto.sample(f.doc).blocked,'');f.editor.value='';
@@ -156,6 +202,84 @@ function addTurn(f,role,order,text,opts={}){
  if(opts.final){const copy=new N('button',{'data-testid':'copy-turn-action-button','aria-label':'复制'},R(360,240,30,30));copy.isConnected=true;article.append(copy);}
  f.thread.append(article);return article;
 }
+const CURRENT_CONTEXT_WARNING='你已达到此对话的长度上限，你可以开始新聊天以继续对话。';
+function contextCard(kind='plain'){
+ const card=new N('div',kind==='alert'?{role:'alert'}:{},R(350,350,500,100)),warning=new N('p',{},R(360,360,480,40)),button=new N('button',{type:'button'},R(360,410,140,30));
+ for(const n of [card,warning,button])n.isConnected=true;
+ warning.textContent=CURRENT_CONTEXT_WARNING;button.textContent='开始新聊天';card.textContent=CURRENT_CONTEXT_WARNING+' 开始新聊天';card.append(warning,button);return {card,button};
+}
+for(const role of ['user','assistant'])for(const kind of ['alert','plain'])test(`native ${kind} context card outside the latest ${role} message body preserves Goal for rollover`,()=>{
+ const f=autoFixture();f.thread.children=[];addTurn(f,'user',0,'Earlier task',{inner:true});addTurn(f,'assistant',1,'Earlier answer',{inner:true,final:true});
+ const cycle=new Auto.AutoCycle(),goal='继续完成当前任务';cycle.observe(Auto.sample(f.doc),0);cycle.enable('goal',goal,0);assert.equal(cycle.claim(),goal);cycle.sent(10);
+ let latest=addTurn(f,'user',2,goal,{inner:true,final:true});if(role==='assistant')latest=addTurn(f,'assistant',3,'',{inner:true});
+ const {card}=contextCard(kind);latest.append(card);
+ const sample=Auto.sample(f.doc);assert.equal(sample.blocked,'context');assert.equal(sample.idleSafe,false);assert.equal(sample.migrationSafe,true);
+ cycle.observe(sample,100);assert.equal(cycle.mode,'goal');assert.equal(cycle.goal,goal);assert.equal(cycle.claim(),null);
+ cycle.observe(Auto.sample(f.doc),100+Auto.SETTLE);assert.equal(cycle.beginRollover(100+Auto.SETTLE),true);
+});
+test('context cards quoted in actual user or assistant prose cannot trigger rollover',()=>{
+ for(const role of ['user','assistant'])for(const placement of ['author-body','markdown']){
+  const f=autoFixture();f.thread.children=[];addTurn(f,'user',0,'Earlier task',{inner:true});const latest=addTurn(f,role,1,'Message prose',{inner:true});const {card}=contextCard();
+  if(placement==='author-body')latest.querySelector('[data-message-author-role]').append(card);
+  else{const prose=new N('div',{class:'markdown'},R(350,300,500,120));prose.isConnected=true;prose.append(card);latest.append(prose);}
+  assert.equal(Auto.sample(f.doc).blocked,'',role+' '+placement);
+ }
+});
+test('a plain context card inside a turn needs a visible enabled new-chat action',()=>{
+ for(const unavailable of ['hidden','disabled','aria-disabled','missing']){
+  const f=autoFixture();f.thread.children=[];addTurn(f,'user',0,'Task',{inner:true});const latest=addTurn(f,'assistant',1,'Answer',{inner:true}),{card,button}=contextCard();latest.append(card);
+  if(unavailable==='hidden')button.hidden=true;
+  if(unavailable==='disabled')button.disabled=true;
+  if(unavailable==='aria-disabled')button.setAttribute('aria-disabled','true');
+  if(unavailable==='missing')card.children=card.children.filter(n=>n!==button);
+  assert.equal(Auto.sample(f.doc).blocked,'',unavailable);
+ }
+});
+test('native context cards in earlier outer turns do not block a newer conversation turn',()=>{
+ for(const role of ['user','assistant'])for(const kind of ['alert','plain']){
+  const f=autoFixture();f.thread.children=[];const first=addTurn(f,'user',0,'Earlier task',{inner:true}),second=addTurn(f,'assistant',1,'Earlier answer',{inner:true,final:true});
+  const {card}=contextCard(kind);(role==='user'?first:second).append(card);addTurn(f,'user',2,'New task',{inner:true});addTurn(f,'assistant',3,'New answer',{inner:true,final:true});
+  assert.equal(Auto.sample(f.doc).blocked,'',role+' '+kind);
+ }
+});
+test('a previous assistant context card is stale once a newer user turn exists',()=>{
+ for(const kind of ['alert','plain']){
+  const f=autoFixture();f.thread.children=[];addTurn(f,'user',0,'Earlier task',{inner:true});const previous=addTurn(f,'assistant',1,'Earlier answer',{inner:true,final:true}),{card}=contextCard(kind);previous.append(card);
+  addTurn(f,'user',2,'New task',{inner:true});assert.equal(Auto.sample(f.doc).blocked,'',kind);
+ }
+});
+function addGenericTurn(f,order){
+ const article=new N('article',{'data-testid':'conversation-turn-'+order},R(350,300,500,150));article.isConnected=true;f.thread.append(article);return article;
+}
+test('native context cards in the latest generic turn block 0/0-turn fallback and allow Goal rollover',()=>{
+ for(const kind of ['alert','plain']){
+  const f=autoFixture();f.thread.children=[];addGenericTurn(f,7);const latest=addGenericTurn(f,9),{card}=contextCard(kind);latest.append(card);
+  const sample=Auto.sample(f.doc);assert.equal(sample.userCount,0);assert.equal(sample.assistantCount,0);assert.equal(sample.blocked,'context',kind);assert.equal(sample.idleSafe,false);
+  const cycle=new Auto.AutoCycle();cycle.observe(sample,0);cycle.enable('goal','继续完成当前任务',0);cycle.observe(sample,100);assert.equal(cycle.claim(),null);
+  cycle.observe(Auto.sample(f.doc),100+Auto.SETTLE);assert.equal(cycle.beginRollover(100+Auto.SETTLE),true);
+ }
+});
+test('a context card in an older generic turn stays excluded with 0/0 recognized roles',()=>{
+ for(const kind of ['alert','plain']){
+  const f=autoFixture();f.thread.children=[];const previous=addGenericTurn(f,7),{card}=contextCard(kind);previous.append(card);addGenericTurn(f,9);
+  const sample=Auto.sample(f.doc);assert.equal(sample.userCount,0);assert.equal(sample.assistantCount,0);assert.equal(sample.blocked,'',kind);
+ }
+});
+test('a real usage limit in the latest generic turn takes precedence over context rollover',()=>{
+ const f=autoFixture();f.thread.children=[];const latest=addGenericTurn(f,9),{card}=contextCard('alert');latest.append(card);
+ const usage=new N('div',{role:'alert'},R(350,460,500,50));usage.isConnected=true;usage.textContent='Usage limit reached. Please wait until tomorrow.';latest.append(usage);
+ const sample=Auto.sample(f.doc);assert.equal(sample.userCount,0);assert.equal(sample.assistantCount,0);assert.equal(sample.blocked,'limit');
+ const cycle=new Auto.AutoCycle();cycle.enable('goal','继续完成当前任务',0);cycle.observe(sample,100);assert.equal(cycle.mode,'off');assert.equal(cycle.beginRollover(100+Auto.SETTLE),false);
+});
+test('a parent cannot combine authored prose or code with a sibling new-chat action into a context card',()=>{
+ for(const kind of ['markdown','pre','code']){
+  const f=autoFixture();f.thread.children=[];addTurn(f,'user',0,'Question');const latest=addTurn(f,'assistant',1,'');
+  const wrapper=new N('div',{},R(350,350,500,100)),prose=new N(kind==='markdown'?'div':kind,kind==='markdown'?{class:'markdown'}:{},R(360,350,480,50)),button=new N('button',{},R(360,410,140,30));
+  for(const n of [wrapper,prose,button])n.isConnected=true;
+  prose.textContent=CURRENT_CONTEXT_WARNING;button.textContent='开始新聊天';wrapper.textContent=CURRENT_CONTEXT_WARNING+' 开始新聊天';wrapper.append(prose,button);latest.append(wrapper);
+  assert.equal(Auto.sample(f.doc).blocked,'',kind);
+ }
+});
 test('outer article with data-turn role is recognized; nested author nodes are not counted twice',()=>{
  const f=autoFixture();f.thread.children=[];addTurn(f,'user',2,'same goal',{inner:true});addTurn(f,'assistant',3,'first answer',{inner:true,final:true});
  const s=Auto.sample(f.doc);assert.equal(s.userCount,1);assert.equal(s.assistantCount,1);assert.equal(s.userOrder,2);assert.equal(s.assistantOrder,3);assert.equal(s.hasAnswer,true);assert.equal(s.finalAction,true);
