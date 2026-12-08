@@ -1,0 +1,127 @@
+/* Scope all modifications to the native pane or frames created by this extension. */
+html[data-cgm-child] [data-cgm-child-side],
+html[data-cgm-child] #stage-slideover-sidebar,
+html[data-cgm-child] #stage-slideover-sidebar-container,
+html[data-cgm-child] #sidebar,
+html[data-cgm-child] #sidebar-rail,
+html[data-cgm-child] [data-testid="sidebar"],
+html[data-cgm-child] [data-testid="sidebar-container"],
+html[data-cgm-child] [data-testid="sidebar-rail"],
+html[data-cgm-child] [data-testid="navigation-rail"],
+html[data-cgm-child] [data-testid="open-sidebar-button"],
+html[data-cgm-child] [data-testid="close-sidebar-button"],
+html[data-cgm-child] [data-testid="sidebar-toggle-button"],
+html[data-cgm-child] [data-testid="sidebar-toggle"] { display:none!important; }
+html[data-cgm-child] { overflow:hidden!important; }
+html[data-cgm-child] [data-cgm-child-region] {
+  position:fixed!important; inset:auto!important;
+  min-width:0!important; max-width:none!important; min-height:0!important; max-height:none!important;
+  flex:none!important; margin:0!important; overflow:hidden!important;
+  box-sizing:border-box!important; contain:layout paint!important;
+  transform:none!important; translate:none!important;
+  --sidebar-width:0px!important; --sidebar-rail-width:0px!important;
+}
+/* A native ChatGPT route can use viewport-wide layout utilities even inside a split.
+   Only structural ancestors of the composer, thread and header are constrained. */
+html[data-cgm-child] [data-cgm-child-region] [data-cgm-fit] {
+  min-width:0!important; max-width:100%!important; box-sizing:border-box!important;
+}
+html[data-cgm-child] [data-cgm-child-region] [data-cgm-fit-screen] { width:100%!important; min-width:0!important; }
+html[data-cgm-child] [data-cgm-child-region] [data-cgm-fit-position] {
+  left:0!important; right:0!important; margin-inline:auto!important; max-width:100%!important;
+  translate:none!important; transform:none!important;
+}
+#cgm-root {
+  --cgm-bg:var(--main-surface-primary, #fff); --cgm-bar:var(--main-surface-secondary,#f6f6f6);
+  --cgm-fg:var(--text-primary,#202123); --cgm-muted:var(--text-secondary,#6b7280);
+  --cgm-line:var(--border-medium,#d4d4d8); --cgm-hover:var(--main-surface-tertiary,#eaeaea);
+  --cgm-accent:#0d9488;
+  font: 13px/1.35 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif!important;
+  color:var(--cgm-fg); position:fixed; inset:0; z-index:29; pointer-events:none;
+  box-sizing:border-box; direction:ltr;
+}
+html.dark #cgm-root, [data-theme="dark"] #cgm-root {
+  --cgm-bg:var(--main-surface-primary,#212121); --cgm-bar:var(--main-surface-secondary,#2c2c2c);
+  --cgm-fg:var(--text-primary,#ececec); --cgm-muted:var(--text-secondary,#aaa);
+  --cgm-line:var(--border-medium,#464646); --cgm-hover:var(--main-surface-tertiary,#414141); --cgm-accent:#2dd4bf;
+}
+@media(prefers-color-scheme:dark){html:not(.light):not([data-theme="light"]) #cgm-root {
+  --cgm-bg:var(--main-surface-primary,#212121); --cgm-bar:var(--main-surface-secondary,#2c2c2c);
+  --cgm-fg:var(--text-primary,#ececec); --cgm-muted:var(--text-secondary,#aaa);
+  --cgm-line:var(--border-medium,#464646); --cgm-hover:var(--main-surface-tertiary,#414141); --cgm-accent:#2dd4bf;
+}}
+#cgm-root *, #cgm-root *::before, #cgm-root *::after { box-sizing:border-box; }
+#cgm-root [hidden] { display:none!important; }
+#cgm-root button { appearance:none; font:inherit; color:inherit; background:transparent; border:1px solid transparent; border-radius:6px; padding:4px 7px; white-space:nowrap; cursor:pointer; line-height:1.2; }
+#cgm-root button:hover { background:var(--cgm-hover); }
+#cgm-root button:focus-visible { outline:2px solid var(--cgm-accent); outline-offset:1px; }
+#cgm-root button:disabled { opacity:.42; cursor:not-allowed; }
+#cgm-root button[aria-pressed="true"] { background:var(--cgm-hover); border-color:var(--cgm-line); color:var(--cgm-fg); }
+#cgm-root .cgm-toggle { position:absolute; right:16px; bottom:18px; pointer-events:auto; background:var(--cgm-bg); border:1px solid var(--cgm-line); box-shadow:0 3px 14px #0002; padding:8px 12px; font-weight:600; }
+#cgm-root .cgm-toolbar { position:absolute; pointer-events:auto; height:38px; display:flex; align-items:center; gap:5px; padding:4px 8px; background:var(--cgm-bar); border-bottom:1px solid var(--cgm-line); overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
+#cgm-root .cgm-brand { font-weight:650; white-space:nowrap; margin-right:5px; }
+#cgm-root .cgm-count { font-size:11px; color:var(--cgm-muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+#cgm-root .cgm-spacer { flex:1; min-width:4px; }
+#cgm-root .cgm-sep { height:20px; width:1px; background:var(--cgm-line); flex:none; margin:0 2px; }
+#cgm-root .cgm-primary { background:var(--cgm-fg); color:var(--cgm-bg); font-weight:600; }
+#cgm-root .cgm-primary:hover { opacity:.85; background:var(--cgm-fg); }
+#cgm-root .cgm-pane { position:absolute; border:1px solid var(--cgm-line); border-radius:7px; overflow:hidden; display:flex; flex-direction:column; pointer-events:auto; background:var(--cgm-bg); }
+#cgm-root .cgm-pane[data-active="true"] { border-color:var(--cgm-accent); box-shadow:0 0 0 1px var(--cgm-accent); }
+#cgm-root .cgm-pane-bar { height:34px; min-height:34px; display:flex; align-items:center; gap:5px; padding:0 5px; background:var(--cgm-bar); border-bottom:1px solid var(--cgm-line); pointer-events:auto; cursor:pointer; }
+#cgm-root .cgm-pane-bar button { padding:4px 6px; font-size:12px; }
+#cgm-root .cgm-indicator { width:7px; height:7px; flex:none; border-radius:50%; background:var(--cgm-line); margin-left:4px; }
+#cgm-root [data-active="true"] .cgm-indicator { background:var(--cgm-accent); }
+#cgm-root .cgm-pane-title { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:550; }
+#cgm-root .cgm-pane-index { color:var(--cgm-muted); font-size:11px; flex:none; }
+#cgm-root .cgm-frame { flex:1; width:100%; min-height:0; border:0; background:var(--cgm-bg); display:block; }
+#cgm-root .cgm-notice { position:absolute; pointer-events:auto; z-index:2; top:35px; left:0; right:0; background:var(--cgm-bar); border-bottom:1px solid var(--cgm-line); padding:8px 10px; display:flex; flex-wrap:wrap; align-items:center; gap:5px; color:var(--cgm-muted); font-size:12px; }
+#cgm-root .cgm-notice span { flex:1 1 140px; }
+#cgm-root .cgm-splitter { position:absolute; pointer-events:auto; cursor:col-resize; touch-action:none; z-index:3; }
+#cgm-root .cgm-splitter:hover, #cgm-root .cgm-splitter:active { background:var(--cgm-accent); opacity:.65; }
+#cgm-root .cgm-toast { position:absolute; pointer-events:none; right:18px; top:52px; max-width:min(420px,80vw); color:var(--cgm-fg); background:var(--cgm-bg); border:1px solid var(--cgm-line); border-radius:8px; padding:9px 13px; box-shadow:0 4px 22px #0003; }
+/* The original ChatGPT route is a non-interactive shell while workspace is open.
+   Do not resize, move or unmount its React tree. */
+[data-cgm-shell] {opacity:0!important;pointer-events:none!important;}
+#cgm-root .cgm-workspace-bg {position:absolute;background:var(--cgm-bg);pointer-events:auto;}
+#cgm-root .cgm-indicator[data-status="queued"]{background:#888;}
+#cgm-root .cgm-indicator[data-status="loading"],#cgm-root .cgm-indicator[data-status="retry-wait"]{background:#d69e2e;}
+#cgm-root .cgm-queue-label{color:var(--cgm-muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;}
+#cgm-root .cgm-indicator[data-status="ready"]{background:#16a34a;}
+#cgm-root .cgm-indicator[data-status="error"]{background:#dc2626;}
+#cgm-root .cgm-picker-overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;z-index:1000;pointer-events:auto;background:#0008;backdrop-filter:blur(3px);}
+#cgm-root .cgm-picker{width:min(620px,100%);max-height:min(760px,90vh);display:flex;flex-direction:column;gap:12px;padding:20px;background:var(--cgm-bg);border:1px solid var(--cgm-line);border-radius:16px;box-shadow:0 15px 80px #0005;overflow:hidden;}
+#cgm-root .cgm-picker-head,#cgm-root .cgm-picker-foot,#cgm-root .cgm-picker-tools,#cgm-root .cgm-picker-layout{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+#cgm-root .cgm-picker-head{justify-content:space-between;}
+#cgm-root .cgm-picker-head h2{font-size:19px;line-height:1.4;margin:0;font-weight:650;}
+#cgm-root .cgm-picker-head button{font-size:21px;}
+#cgm-root .cgm-picker-desc{color:var(--cgm-muted);margin:0;font-size:12px;}
+#cgm-root .cgm-picker-search{display:block;width:100%;min-height:38px;appearance:none;outline:none;border:1px solid var(--cgm-line);background:var(--cgm-bar);color:var(--cgm-fg);padding:9px 12px;border-radius:8px;font:inherit;}
+#cgm-root .cgm-picker-search:focus{border-color:var(--cgm-accent);}
+#cgm-root .cgm-picker-tools button,#cgm-root .cgm-picker-layout button{border-color:var(--cgm-line);padding:6px 10px;}
+#cgm-root .cgm-picker-list{overflow-y:auto;min-height:100px;flex:1 1 360px;border:1px solid var(--cgm-line);border-radius:8px;padding:4px;scrollbar-width:thin;overscroll-behavior:contain;}
+#cgm-root .cgm-picker-row{display:flex;align-items:center;gap:10px;padding:10px 8px;min-height:40px;border-radius:6px;cursor:pointer;}
+#cgm-root .cgm-picker-row:hover{background:var(--cgm-hover);}
+#cgm-root .cgm-picker-row:has(input:checked){background:color-mix(in srgb,var(--cgm-accent) 13%,transparent);}
+#cgm-root .cgm-picker-row:has(input:disabled){opacity:.5;cursor:not-allowed;}
+#cgm-root .cgm-picker-row input{appearance:auto;width:16px;height:16px;flex:none;accent-color:var(--cgm-accent);}
+#cgm-root .cgm-picker-order{width:20px;text-align:center;flex:none;color:var(--cgm-accent);font-weight:700;}
+#cgm-root .cgm-picker-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#cgm-root .cgm-picker-empty{padding:24px 12px;color:var(--cgm-muted);text-align:center;}
+#cgm-root .cgm-picker-count{color:var(--cgm-muted);flex:1;font-size:12px;}
+#cgm-root .cgm-picker-foot{border-top:1px solid var(--cgm-line);padding-top:12px;}
+#cgm-root .cgm-picker-foot button{padding:8px 14px;}
+
+/* Per-conversation automation controls. A second compact row leaves the title readable. */
+#cgm-root .cgm-auto-bar{height:29px;min-height:29px;display:flex;align-items:center;gap:4px;padding:2px 6px;background:var(--cgm-bar);border-bottom:1px solid var(--cgm-line);overflow:hidden;}
+#cgm-root .cgm-auto-bar button{flex:none;font-size:11px;padding:3px 5px;}
+#cgm-root .cgm-auto-switch{border:1px solid var(--cgm-line);}
+#cgm-root .cgm-auto-switch[aria-pressed="true"]{border-color:var(--cgm-accent);color:var(--cgm-accent);background:color-mix(in srgb,var(--cgm-accent) 13%,transparent);}
+#cgm-root .cgm-auto-switch[data-mixed="true"]{border-style:dashed;color:var(--cgm-accent);}
+#cgm-root .cgm-auto-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--cgm-muted);}
+#cgm-root .cgm-auto-label[data-enabled="true"]{color:var(--cgm-accent);}
+#cgm-root .cgm-notice{top:64px;}
+#cgm-root .cgm-goal-input{display:block;width:100%;min-height:120px;max-height:52vh;resize:vertical;appearance:none;outline:none;border:1px solid var(--cgm-line);background:var(--cgm-bar);color:var(--cgm-fg);padding:12px;border-radius:8px;font:inherit;line-height:1.55;}
+#cgm-root .cgm-goal-input:focus{border-color:var(--cgm-accent);}
+#cgm-root .cgm-goal-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* Maximize without destroying other viewports or suppressing their DOM monitoring. */
+#cgm-root .cgm-pane[data-occluded="true"]{visibility:hidden;pointer-events:none;}
