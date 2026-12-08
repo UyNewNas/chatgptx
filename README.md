@@ -1,56 +1,82 @@
-# ChatGPT 多会话工作台
+# ChatGPTX
 
-[English](README.en.md) · [完整使用手册](docs/guide.zh-CN.md) · [MIT License](LICENSE)
+**Bring Codex-style workflows to ChatGPT on the web.**
 
-![Version](https://img.shields.io/badge/version-2.3.3-blue) ![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-green) ![License](https://img.shields.io/badge/license-MIT-blue)
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-一个面向 Chrome / Chromium 的非官方浏览器扩展：在同一个 ChatGPT 网页内同时操作多个独立会话，保留原生共享侧栏、登录状态和消息编辑器。
+[![Release](https://img.shields.io/github/v/release/UyNewNas/chatgptx)](https://github.com/UyNewNas/chatgptx/releases/latest) ![Chrome Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-green) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-## 功能
+Set a goal. Keep the work moving. Run several conversations side by side — without juggling browser tabs.
 
-- **会话多选**：读取侧栏已加载的历史会话，一次选择最多 6 个。
-- **统一分屏**：独立同源 iframe，支持横排、纵排、网格、最大化及双窗尺寸调整。
-- **共享导航**：点击历史会话切换活动窗，Shift + 点击添加窗；退出后恢复原页面。
-- **串行加载**：各窗稳定加载后间隔 15–30 秒；普通临时加载限制最多等待 60 秒后重试一次，之后仍受限则暂停。明确的服务限制以网站提示为准。
-- **自动继续 / Goal**：由用户逐窗或批量启用；确认回复结束后通过原生编辑器发送指定文字。可随时全部停止，刷新后默认关闭。
-- **上下文续接**：明确的对话长度耗尽时，保留原 Goal 并在该分屏开启新聊天；旧聊天不删除。不会通过新建聊天规避模型用量限制。
-- **诊断**：本地查看不含正文、会话 ID、Goal 内容的状态报告，便于排查 DOM 兼容性。
+ChatGPTX is an unofficial Chrome/Chromium extension inspired by Codex's goal-driven, iterative workflows. It turns the familiar ChatGPT web interface into a multi-session workspace: give each conversation its own task, let completed replies trigger the next turn, and follow progress across up to six chats in a single page.
 
-## 安装
+No API key, separate backend, or build step required.
 
-1. 下载本仓库源码 ZIP 或 Releases 中的版本 ZIP，解压。
-2. 在 Chrome 打开 `chrome://extensions/`，开启开发者模式。
-3. 点击「加载已解压的扩展程序」，选择含 `manifest.json` 的目录。升级前禁用旧版本。
-4. 等正在生成的回复结束后刷新 `https://chatgpt.com/`，点击「多开」或使用 `Alt+Shift+M`。
+**[Download the latest release](https://github.com/UyNewNas/chatgptx/releases/latest)** · [Detailed guide (Chinese)](docs/guide.zh-CN.md)
 
-本项目尚未发布到 Chrome 网上应用店。无需构建、npm 安装或 API Key。
+## Why ChatGPTX?
 
-## 使用边界与隐私
+- **Goal mode:** enter a reusable instruction, start the loop, and let each completed response trigger the next Goal message. Ideal for iterative research, coding reviews, and multi-step projects.
+- **Auto Continue:** automatically send a simple "continue" prompt after a completed reply. Enable it globally or per conversation.
+- **Parallel workspace:** run up to six independent conversations in one page, with grid, horizontal, and vertical layouts, maximization, and a resizable two-pane split.
+- **Less tab juggling:** share the native sidebar and existing login state. Staggered pane loading helps reduce unnecessary simultaneous page-load bursts compared with opening many full tabs at once; it does not increase service quotas.
+- **Context rollover:** when ChatGPT explicitly reports that a conversation has reached its length limit, open a new chat in the same pane and carry over its Goal. The old conversation remains available.
+- **Stay in control:** independent modes, editable Goals, draft and attachment protection, a global stop button, and local diagnostics.
 
-本项目独立于 OpenAI，不是官方产品。只使用原生网页 UI，不使用私有 API，不读取登录令牌，也不修改站点安全响应头。扩展将会话链接、标题及布局保存在浏览器本地存储中，Goal 仅保留在工作区内存中，无额外遥测或外部数据上传。详细说明见 [隐私声明](PRIVACY.md)。
+## A typical workflow
 
-自动发送默认关闭；使用时请遵守 ChatGPT 的适用条款、服务限制和用量限制，注意用量并适时停止。不要在无人监管情况下无限运行。自动化遇到已识别的用量限制或明确错误时会停止，不能解除服务端限制。新聊天仅携带 Goal 文本，不继承完整历史、附件或工具上下文。
+1. Select up to six conversations from the native ChatGPT sidebar.
+2. Give each pane a different task, or turn on Auto Continue.
+3. Enable Goal mode, enter an instruction such as "Continue the current implementation, run the relevant tests, and report any remaining blockers," then start the loop.
+4. Monitor the panes as their replies complete and the next messages are submitted. Stop or edit each Goal independently.
 
-插件依赖网页 DOM，可能因网站更新、后台计时器节流或 iframe 限制失效。v2.3.3 的离线测试覆盖了 Stop 消失后消息轮次无法识别的场景；真实登录网页仍需兼容性验证。
+Goal mode repeats your instruction; it does not independently determine whether the task has been achieved. Supervise the loops and stop them when the work is done.
 
-## 开发与测试
+## Install
 
-项目采用 Manifest V3、原生 JavaScript 和 CSS，没有运行时构建步骤或第三方运行时依赖。
+1. Download the extension ZIP from [Releases](https://github.com/UyNewNas/chatgptx/releases/latest) and extract it.
+2. Open `chrome://extensions/` in Chrome or Chromium and enable Developer mode.
+3. Choose **Load unpacked** and select the folder containing `manifest.json`. Disable any older installation first.
+4. Let active replies finish, then reload [ChatGPT](https://chatgpt.com/). Click the workspace button or press `Alt+Shift+M`.
 
-| 文件 | 职责 |
+Requires Chrome/Chromium 120 or later. Not currently listed in the Chrome Web Store.
+
+## How it works
+
+- Select already-loaded conversations from the native sidebar; click a history entry to switch the active pane or Shift-click to add one. Exit the workspace to restore the normal page.
+- Each pane uses an independent same-origin iframe and the native message editor.
+- Pane loading is staggered by 15–30 seconds. Ordinary temporary loading errors allow one bounded retry after a wait of up to 60 seconds.
+- Continue and Goal use observed completion signals and the native editor. The modes are mutually exclusive per pane, and automation is off by default after reload.
+- Diagnostics omit message text, conversation IDs, and Goal text.
+
+## Privacy and limitations
+
+ChatGPTX is an independent project, not affiliated with or endorsed by OpenAI. It reproduces selected workflow patterns, not the Codex agent or its execution environment.
+
+The extension uses the native web UI, not private APIs. It does not read authentication tokens, modify security response headers, or add external telemetry. Conversation links, titles, and layout preferences are stored locally; active Goals are kept in workspace memory. See [Privacy](PRIVACY.md).
+
+Use the extension within applicable ChatGPT terms and service limits. Recognized usage restrictions and explicit errors stop automation. Single-page layout and staggered loading do not bypass rate limits, security checks, account restrictions, or model usage quotas. A new chat inherits only the Goal text, not the complete history, attachments, or tool context.
+
+The extension depends on changing web DOM structures, browser scheduling, and same-origin embedding. Completion detection is best-effort; live-site compatibility is not established by offline fixtures. Keep automation supervised and monitor usage.
+
+## Development and testing
+
+Manifest V3, vanilla JavaScript and CSS, with no runtime dependencies or build step.
+
+| File | Role |
 | --- | --- |
-| `manifest.json` / `background.js` | 扩展入口、快捷键、工作区存储 |
-| `core.js` | 链接校验、布局、加载队列 |
-| `dom.js` | 页面及侧栏识别 |
-| `content.js` / `workspace.css` | 工作区、分屏及调度 |
-| `automation.js` | 自动发送和完成判定状态机 |
-| `tests/` | Node 回归测试与离线 Chromium 模拟 |
+| `manifest.json`, `background.js` | Extension entry points, shortcut and workspace storage |
+| `core.js` | URL validation, layout and loading queue |
+| `dom.js` | Page and sidebar detection |
+| `content.js`, `workspace.css` | Workspace UI, panes and scheduling |
+| `automation.js` | Goal/Continue state machine and completion detection |
+| `tests/` | Node regression tests and offline Chromium fixtures |
 
 ```bash
 node --test tests/*.test.cjs
 ```
 
-可选浏览器测试（需要 Python 和 Playwright）：
+Optional offline browser tests:
 
 ```bash
 python -m pip install playwright
@@ -60,6 +86,10 @@ python tests/browser_pro_completion_test.py
 python tests/browser_native_idle_test.py
 ```
 
-上述浏览器测试使用本地模拟页面，不登录 ChatGPT，也不提交真实消息。`tests/browser_test.py` 另外包含完整扩展的本地导航测试，需允许本地 Chromium 导航的环境。详情见[完整手册](docs/guide.zh-CN.md)。
+These fixtures do not log into ChatGPT or send real messages. The full-extension local-navigation test is in `tests/browser_test.py` and requires an environment that permits local Chromium navigation.
 
-欢迎提交 Issue 和 PR。反馈故障时请提供插件版本、浏览器版本及脱敏诊断报告，不要公开会话链接、聊天内容或账号凭据。请参阅 [贡献指南](CONTRIBUTING.md)。
+## Contributing
+
+Issues and pull requests are welcome! Include the extension version, browser version, and sanitized diagnostics. Never publish private chats, credentials, or real conversation URLs. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Released under the [MIT License](LICENSE).
