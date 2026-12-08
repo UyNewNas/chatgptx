@@ -12,19 +12,22 @@ const blank={user:'',assistant:'',hasAnswer:false,running:false,blocked:'',idleS
 function harness(){
  let time=10000;const calls=[];
  class Clock extends Date{static now(){return time;}}
+ // Both production modules must share the clock, including AutoCycle methods
+ // whose omitted timestamp defaults to Date.now() when a dialog saves Goal.
+ const autoContext={Date:Clock,module:{exports:{}}};vm.createContext(autoContext);vm.runInContext(fs.readFileSync(path.join(__dirname,'../automation.js'),'utf8'),autoContext);const PaneAuto=autoContext.module.exports;
  const doc=(sample,title='ChatGPT')=>({title,sample,documentElement:{},addEventListener(){},removeEventListener(){}});
  const setFrame=(f,url,sample)=>{f.contentDocument=doc(sample);f.contentDocument.location={pathname:new URL(url).pathname};f.contentWindow={location:{origin:ORIGIN,href:url}};};
  function frame(){return {isConnected:true,style:{},setAttribute(){},addEventListener(){},replaceWith(next){calls.push(['replace',next]);this.isConnected=false;},set src(url){calls.push(['navigate',url]);setFrame(this,url,{...blank});}};}
  const parent={};parent.top=parent;
- const c={window:parent,document:{createElement:()=>frame()},CGMCore:{...Core,LoadQueue:class extends Core.LoadQueue{constructor(){super({clock:()=>time,gap:15000});}}},CGMDom:{findChatLayout:()=>null,loadError:()=>null,ready:()=>true},CGMAuto:{...Auto,sample:d=>({...d.sample,pageDoc:d,pagePath:d.location?.pathname||d.sample.pagePath||''}),writeDraft:(d,e,text)=>{e.value=text;d.sample={...d.sample,draft:text,idleSafe:false,composer:{editor:e,send:{disabled:false,getAttribute:()=>null,click:()=>{calls.push(['submit',text]);d.sample={...blank,user:'new-u1',running:true,idleSafe:false};}}}};return true;},clearDraft:(d,e,text)=>{
+ const c={window:parent,document:{createElement:()=>frame()},CGMCore:{...Core,LoadQueue:class extends Core.LoadQueue{constructor(){super({clock:()=>time,gap:15000});}}},CGMDom:{findChatLayout:()=>null,loadError:()=>null,ready:()=>true},CGMAuto:{...PaneAuto,sample:d=>({...d.sample,pageDoc:d,pagePath:d.location?.pathname||d.sample.pagePath||''}),writeDraft:(d,e,text)=>{e.value=text;d.sample={...d.sample,draft:text,idleSafe:false,composer:{editor:e,send:{disabled:false,getAttribute:()=>null,click:()=>{calls.push(['submit',text]);d.sample={...blank,user:'new-u1',running:true,idleSafe:false};}}}};return true;},clearDraft:(d,e,text)=>{
    // Native-editor adapter: orchestration must still own the exact editor/text.
    // The real editor mutation and input event are exercised by the DOM fixtures.
    if(d.sample.composer?.editor!==e||d.sample.draft!==text||e.value!==text)return false;
    e.value='';calls.push(['clear',text]);d.sample={...d.sample,draft:'',migrationSafe:!d.sample.running&&!d.sample.composer.attachments,idleSafe:!d.sample.blocked&&!d.sample.running&&!d.sample.composer.attachments};return true;
  }},Date:Clock,console};
  vm.createContext(c);const source=fs.readFileSync(path.join(__dirname,'../content.js'),'utf8');const at=source.indexOf('  bootPromise=boot();');assert.ok(at>0);
- vm.runInContext(source.slice(0,at)+`\nupdateControls=()=>{};updateAutomationControls=()=>{};save=()=>{};applyChildLayout=()=>{};globalThis.h={state,queue,scheduleRollover,pump,syncFrame,stopPaneAuto,stopAllAuto,observeAutomation,attachFrameDoc};})();`,c);
- const h=c.h;h.state.enabled=true;const p={id:1,url:ORIGIN+'/c/old',title:'Old',status:'ready',auto:new Auto.AutoCycle(),frame:frame(),previousChat:null,rollover:null,notice:{},noticeText:{},retry:{},dismiss:{},doc:null};setFrame(p.frame,p.url,{...oldSample});p.doc=p.frame.contentDocument;h.state.panes=[p];p.auto.observe({...oldSample},time);p.auto.enable('goal',goal,time);p.auto.observe({...oldSample},time);time+=Auto.SETTLE;p.auto.observe({...oldSample},time);
+ vm.runInContext(source.slice(0,at)+`\nupdateControls=()=>{};updateAutomationControls=()=>{};save=()=>{};applyChildLayout=()=>{};globalThis.h={state,queue,scheduleRollover,pump,syncFrame,stopPaneAuto,stopAllAuto,observeAutomation,attachFrameDoc,savePaneGoal};})();`,c);
+ const h=c.h;h.state.enabled=true;const p={id:1,url:ORIGIN+'/c/old',title:'Old',status:'ready',auto:new PaneAuto.AutoCycle(),frame:frame(),previousChat:null,rollover:null,notice:{},noticeText:{},retry:{},dismiss:{},doc:null};setFrame(p.frame,p.url,{...oldSample});p.doc=p.frame.contentDocument;h.state.panes=[p];p.auto.observe({...oldSample},time);p.auto.enable('goal',goal,time);p.auto.observe({...oldSample},time);time+=Auto.SETTLE;p.auto.observe({...oldSample},time);
  return {h,p,calls,setFrame,tick:n=>{time+=n;return time;},now:()=>time};
 }
 test('actual pane orchestration: one pane, serial cooldown, fresh route, original Goal, native submit once',()=>{
@@ -63,7 +66,7 @@ test('context rollover leaves a pre-existing user draft intact',()=>{
 });
 test('context rollover never clears an edited Goal draft or a replacement editor',()=>{
  for(const replace of [false,true]){
-  const {h,p,calls,tick,now}=harness();p.auto.reset();p.doc.sample={...blank,composer:{editor:{}}};p.auto.observe(p.doc.sample,now());p.auto.enable('goal',goal,now());h.observeAutomation();
+  const {h,p,calls,tick,now}=harness();p.auto.reset();p.doc.sample={...blank,user:'old-user',assistant:'old-answer',hasAnswer:true,composer:{editor:{}}};p.auto.observe(p.doc.sample,now());p.auto.enable('goal',goal,now());h.observeAutomation();assert.equal(p.auto.phase,'claimed');
   const draft=replace?goal:'手动修改过的 Goal';const editor=replace?{value:draft}:p.doc.sample.composer.editor;editor.value=draft;
   p.doc.sample={...p.doc.sample,composer:{...p.doc.sample.composer,editor},draft,blocked:'context',migrationSafe:false,idleSafe:false};tick(500);h.observeAutomation();tick(60000);h.observeAutomation();h.pump();
   assert.equal(p.doc.sample.draft,draft);assert.equal(editor.value,draft);assert.equal(p.auto.mode,'goal');assert.equal(p.status,'ready');assert.equal(calls.length,0);
@@ -97,16 +100,18 @@ test('actual content scheduler resumes two blind 0/0 completed panes while anoth
  const {h,p,calls,tick,now}=harness();
  const mk=(pane,mode='goal')=>{
    const d=pane.doc;const editor={};
-   const idle={...blank,pageDoc:d,pagePath:'/c/'+pane.id,userCount:0,assistantCount:0,tailAssistant:false,finalAction:false,voiceIdle:false,nativeStop:false,streaming:false,composer:{editor,attachments:false}};
+   pane.url=ORIGIN+'/';pane.frame.contentWindow.location.href=pane.url;d.location={pathname:'/'};
+   const idle={...blank,pageDoc:d,pagePath:'/',userCount:0,assistantCount:0,tailAssistant:false,finalAction:false,voiceIdle:false,nativeStop:false,streaming:false,composer:{editor,attachments:false}};
    // Staging in the fake adapter retains this native sample identity.
    pane.auto.reset();d.sample=idle;pane.auto.observe(idle,now());pane.auto.enable(mode,'goal '+pane.id,now());
    return idle;
  };
- const mkPane=id=>{const d={title:'Pane '+id,documentElement:{}};return {id,url:ORIGIN+'/c/'+id,title:d.title,status:'ready',doc:d,frame:{contentDocument:d,contentWindow:{location:{href:ORIGIN+'/c/'+id}}},auto:new Auto.AutoCycle()};};
+ const mkPane=id=>{const d={title:'Pane '+id,documentElement:{}};return {id,url:ORIGIN+'/c/'+id,title:d.title,status:'ready',doc:d,frame:{contentDocument:d,contentWindow:{location:{href:ORIGIN+'/c/'+id}}},auto:new p.auto.constructor()};};
  const q=mkPane(2),r=mkPane(3);h.state.panes=[p,q,r];
  const samples=[mk(p),mk(q),mk(r)];const panes=[p,q,r];
- // Each Goal was already sent; all panes have a witnessed native Stop.
- for(let i=0;i<3;i++){const x=panes[i];x.auto.claim();x.auto.sent(now());x.doc.sample={...samples[i],nativeStop:true,running:true,idleSafe:false};}
+ // Each Goal starts on a proven new chat. Native submission assigns a chat URL,
+ // then every pane has its own witnessed native Stop on that conversation.
+ for(let i=0;i<3;i++){const x=panes[i];assert.equal(x.auto.claim(),'goal '+x.id);assert.equal(x.auto.sent(now()),true);x.url=ORIGIN+'/c/'+x.id;x.frame.contentWindow.location.href=x.url;x.doc.location.pathname='/c/'+x.id;samples[i]={...samples[i],pagePath:x.doc.location.pathname};x.doc.sample={...samples[i],nativeStop:true,running:true,idleSafe:false};}
  h.observeAutomation();
  // First pane remains busy, second/third match the user's diagnostic.
  q.doc.sample=samples[1];r.doc.sample=samples[2];tick(500);h.observeAutomation();
@@ -117,4 +122,107 @@ test('actual content scheduler resumes two blind 0/0 completed panes while anoth
  q.doc.sample={...samples[1],nativeStop:true,running:true,idleSafe:false};tick(Auto.SEND_GAP);h.observeAutomation();assert.equal(r.auto.phase,'claimed');
  tick(500);h.observeAutomation();assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','goal 2'],['submit','goal 3']]);assert.equal(p.auto.mode,'goal');assert.equal(p.auto.count,1);
  h.stopAllAuto();tick(60000);h.observeAutomation();assert.equal(calls.filter(x=>x[0]==='submit').length,2);
+});
+
+const completed=(n=1,extra={})=>({...blank,user:'user-'+n,assistant:'answer-'+n,userCount:n,assistantCount:n,assistantKey:'answer-id-'+n,tailAssistant:true,assistantBody:true,finalAction:true,voiceIdle:true,nativeStop:false,streaming:false,hasAnswer:true,composer:{editor:{},attachments:false},...extra});
+function startEditableGoal(f,text='original goal'){
+ f.p.auto.reset();f.p.doc.sample=completed();
+ assert.equal(f.h.savePaneGoal(f.p,text),true);
+}
+test('saving Goal while awaiting acknowledgement keeps the old reply pending and sends only the latest edit',()=>{
+ const f=harness(),{h,p,calls,tick}=f;startEditableGoal(f);h.observeAutomation();tick(500);h.observeAutomation();
+ assert.equal(p.auto.phase,'awaiting');assert.equal(p.auto.count,1);
+ // Native submission can precede any new user/assistant DOM by many heartbeats.
+ p.doc.sample=completed();assert.equal(h.savePaneGoal(p,'second goal'),true);assert.equal(h.savePaneGoal(p,'latest goal'),true);
+ assert.equal(p.auto.phase,'awaiting');assert.equal(p.auto.count,1);assert.equal(p.lastGoal,'latest goal');
+ tick(60000);h.observeAutomation();assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','original goal']]);
+ p.doc.sample=completed(2);h.observeAutomation();tick(Auto.SETTLE-1);h.observeAutomation();assert.equal(calls.filter(x=>x[0]==='submit').length,1);
+ tick(1);h.observeAutomation();tick(500);h.observeAutomation();assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','original goal'],['submit','latest goal']]);assert.equal(p.auto.count,2);
+ tick(60000);h.observeAutomation();assert.equal(calls.filter(x=>x[0]==='submit').length,2);
+});
+test('saving Goal preserves queued and loading context rollover and uses the latest Goal in the fresh chat',()=>{
+ for(const phase of ['queued','loading']){
+  const {h,p,calls,tick,now}=harness();p.auto.count=3;p.auto.rollovers=2;
+  assert.equal(h.scheduleRollover(p,p.doc.sample,now()),true);const migration=p.rollover;
+  if(phase==='loading'){tick(15000);h.pump();}
+  assert.equal(p.status,phase);assert.equal(h.savePaneGoal(p,'new rollover goal'),true);
+  assert.equal(p.rollover,migration);assert.equal(p.auto.phase,'rolling');assert.equal(p.auto.count,3);assert.equal(p.auto.rollovers,2);
+  if(phase==='queued'){h.pump();assert.equal(calls.filter(x=>x[0]==='navigate').length,0);tick(15000);h.pump();}
+  h.syncFrame(p);tick(2000);h.syncFrame(p);assert.equal(p.status,'ready');assert.equal(p.auto.goal,'new rollover goal');
+  p.doc.sample={...blank,userCount:0,assistantCount:0,tailAssistant:false,assistantBody:false,finalAction:false,voiceIdle:true,composer:{editor:{},attachments:false}};
+  h.observeAutomation();tick(500);h.observeAutomation();
+  assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','new rollover goal']]);assert.equal(p.auto.count,4);assert.equal(p.auto.rollovers,3);
+ }
+});
+test('saving an already completed Goal replaces only its owned unsent draft and submits the latest text once',()=>{
+ const f=harness(),{h,p,calls,tick}=f;startEditableGoal(f);h.observeAutomation();
+ assert.equal(p.auto.phase,'claimed');assert.equal(p.doc.sample.draft,'original goal');
+ assert.equal(h.savePaneGoal(p,'second goal'),true);assert.equal(h.savePaneGoal(p,'latest goal'),true);
+ assert.deepEqual(calls.filter(x=>x[0]==='clear'),[['clear','original goal']]);assert.equal(p.doc.sample.draft,'');assert.equal(p.auto.count,0);
+ h.observeAutomation();tick(500);h.observeAutomation();assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','latest goal']]);assert.equal(p.auto.count,1);
+ tick(60000);h.observeAutomation();assert.equal(calls.filter(x=>x[0]==='submit').length,1);
+});
+test('saving Goal cannot clear a manually changed draft or a replacement editor and resumes after their next completed turn',()=>{
+ for(const replaceEditor of [false,true]){
+  const f=harness(),{h,p,calls,tick}=f;startEditableGoal(f);h.observeAutomation();
+  const text=replaceEditor?'original goal':'manually edited draft',editor=replaceEditor?{value:text}:p.doc.sample.composer.editor;editor.value=text;
+  p.doc.sample={...p.doc.sample,draft:text,composer:{...p.doc.sample.composer,editor}};
+  assert.equal(h.savePaneGoal(p,'latest goal'),true);tick(60000);h.observeAutomation();
+  assert.equal(p.doc.sample.draft,text);assert.equal(editor.value,text);assert.equal(p.auto.goal,'latest goal');assert.equal(p.auto.mode,'goal');
+  assert.deepEqual(calls.filter(x=>x[0]==='clear'||x[0]==='submit'),[]);
+  // After the user sends the retained draft, its new completed answer may re-arm.
+  p.doc.sample=completed(2);h.observeAutomation();tick(Auto.SETTLE);h.observeAutomation();tick(500);h.observeAutomation();
+  assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','latest goal']]);
+ }
+});
+test('saving Goal in one pane keeps another pane\'s staged native send intact',()=>{
+ const {h,p,calls,tick}=harness();p.auto.reset();p.doc.sample=completed(2,{running:true,nativeStop:true,finalAction:false,voiceIdle:false,idleSafe:false});
+ const d={title:'Second',sample:completed(),location:{pathname:'/c/second'},documentElement:{}};
+ const q={id:2,url:ORIGIN+'/c/second',title:'Second',status:'ready',doc:d,frame:{contentDocument:d,contentWindow:{location:{href:ORIGIN+'/c/second'}}},auto:new p.auto.constructor(),rollover:null};
+ h.state.panes.push(q);assert.equal(h.savePaneGoal(q,'second pane goal'),true);h.observeAutomation();assert.equal(q.auto.phase,'claimed');
+ assert.equal(h.savePaneGoal(p,'first pane new goal'),true);assert.equal(q.doc.sample.draft,'second pane goal');
+ tick(500);h.observeAutomation();assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','second pane goal']]);assert.equal(calls.filter(x=>x[0]==='clear').length,0);
+ assert.equal(q.auto.count,1);assert.equal(p.auto.count,0);assert.equal(p.auto.phase,'generating');
+});
+test('first Goal or idle Continue conversion with an unavailable document cannot reuse stale completion',()=>{
+ for(const priorMode of ['off','continue']){
+  const {h,p,calls,tick,now}=harness();p.auto.reset();p.doc.sample=completed();p.auto.observe(p.doc.sample,now());const d=p.doc;
+  if(priorMode==='continue'){p.auto.enable('continue','',now());assert.equal(p.auto.phase,'idle');}
+  p.frame.contentDocument=null;assert.equal(h.savePaneGoal(p,'new goal'),true);h.observeAutomation();assert.equal(calls.filter(x=>x[0]==='submit').length,0);
+  d.sample=completed(1,{finalAction:false,voiceIdle:false});p.frame.contentDocument=d;h.observeAutomation();tick(60000);h.observeAutomation();
+  assert.equal(calls.filter(x=>x[0]==='submit').length,0);assert.equal(p.auto.mode,'goal');
+  d.sample={...d.sample,finalAction:true,voiceIdle:true};h.observeAutomation();tick(Auto.FALLBACK_SETTLE);h.observeAutomation();tick(500);h.observeAutomation();
+  assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','new goal']]);
+ }
+});
+test('editing an awaiting Goal without a fresh sample retains the in-flight turn instead of treating it as a new enable',()=>{
+ const f=harness(),{h,p,calls,tick}=f;startEditableGoal(f);h.observeAutomation();tick(500);h.observeAutomation();const d=p.doc;
+ p.frame.contentDocument=null;assert.equal(h.savePaneGoal(p,'edited while unavailable'),true);assert.equal(p.auto.phase,'awaiting');assert.equal(p.auto.count,1);
+ p.frame.contentDocument=d;d.sample=completed();tick(60000);h.observeAutomation();assert.equal(calls.filter(x=>x[0]==='submit').length,1);
+ d.sample=completed(2);h.observeAutomation();tick(Auto.SETTLE);h.observeAutomation();tick(500);h.observeAutomation();
+ assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','original goal'],['submit','edited while unavailable']]);assert.equal(p.auto.count,2);
+});
+test('a reply starting before Goal save keeps its fresh running evidence when the old staged job is cancelled',()=>{
+ const f=harness(),{h,p,calls,tick}=f;startEditableGoal(f);h.observeAutomation();
+ p.doc.sample={...p.doc.sample,...completed(2),composer:p.doc.sample.composer,draft:'original goal',running:true,nativeStop:true,finalAction:false,voiceIdle:false,idleSafe:false};
+ assert.equal(h.savePaneGoal(p,'latest goal'),true);assert.equal(p.auto.phase,'generating');assert.equal(p.auto.nativeObserved,true);
+ assert.equal(p.doc.sample.draft,'original goal');assert.deepEqual(calls.filter(x=>x[0]==='clear'||x[0]==='submit'),[]);
+ p.doc.sample=completed(2);h.observeAutomation();tick(Auto.FALLBACK_SETTLE);h.observeAutomation();tick(500);h.observeAutomation();
+ assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','latest goal']]);assert.equal(p.auto.count,1);
+});
+test('context exhaustion arriving during Goal save retracts its old staged draft and migrates the latest Goal once',()=>{
+ const f=harness(),{h,p,calls,tick}=f;startEditableGoal(f);h.observeAutomation();
+ p.doc.sample={...p.doc.sample,blocked:'context',idleSafe:false,migrationSafe:false};
+ assert.equal(h.savePaneGoal(p,'new context goal'),true);assert.equal(p.doc.sample.draft,'');assert.equal(p.auto.mode,'goal');
+ assert.deepEqual(calls.filter(x=>x[0]==='clear'),[['clear','original goal']]);assert.equal(calls.filter(x=>x[0]==='submit').length,0);
+ tick(Auto.SETTLE);h.observeAutomation();assert.equal(p.status,'queued');tick(15000);h.pump();h.syncFrame(p);tick(2000);h.syncFrame(p);
+ p.doc.sample={...blank,userCount:0,assistantCount:0,composer:{editor:{},attachments:false}};h.observeAutomation();tick(500);h.observeAutomation();
+ assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','new context goal']]);assert.equal(p.auto.mode,'goal');
+});
+test('an ordinary error or rate limit detected during Goal save cannot re-arm a staged send',()=>{
+ for(const blocked of ['error','limit']){
+  const f=harness(),{h,p,calls,tick}=f;startEditableGoal(f);h.observeAutomation();p.doc.sample={...p.doc.sample,blocked,idleSafe:false};
+  assert.equal(h.savePaneGoal(p,'new goal'),false);assert.equal(p.auto.mode,'off');assert.equal(p.auto.count,0);
+  p.doc.sample=completed(2);tick(60000);h.observeAutomation();assert.equal(calls.filter(x=>x[0]==='submit').length,0);assert.equal(p.auto.mode,'off');
+ }
 });

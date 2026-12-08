@@ -30,6 +30,8 @@ ChatGPTX 是一款受 Codex 目标驱动、迭代式工作模式启发的非官�
 3. 打开 Goal 模式，输入例如「继续当前实现，运行相关测试并报告剩余阻塞」，然后启动循环。
 4. 在同一页面查看各会话的进展，随时独立修改或停止 Goal。
 
+本轮回复尚未结束时，设置或编辑 Goal 只保存最新内容，等当前回复完成确认后再发送。连续编辑以最后保存的内容为准。
+
 Goal 模式重复发送你指定的指令，不会自行判断目标是否已经达成。请监督任务进度，并在完成后停止循环。
 
 ## 安装
@@ -85,6 +87,7 @@ python tests/browser_completion_test.py
 python tests/browser_pro_completion_test.py
 python tests/browser_native_idle_test.py
 python tests/browser_rollover_test.py
+python tests/browser_goal_update_test.py
 ```
 
 这些测试不登录 ChatGPT，也不发送真实消息。完整扩展的本地导航测试位于 `tests/browser_test.py`，需要允许本地 Chromium 导航的环境。

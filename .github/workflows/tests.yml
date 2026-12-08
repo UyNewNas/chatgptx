@@ -29,3 +29,4 @@ jobs:
       - run: python tests/browser_pro_completion_test.py
       - run: python tests/browser_native_idle_test.py
       - run: python tests/browser_rollover_test.py
+      - run: python tests/browser_goal_update_test.py

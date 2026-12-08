@@ -229,7 +229,7 @@ test('manual completion confirmation resumes only a safe idle opted-in pane, not
  a.sent();a.observe(modern(1,{running:true,idleSafe:false}),30000);assert.equal(a.confirmCompleted(),false);a.stop();assert.equal(a.confirmCompleted(),false);
 });
 test('a mere streaming flag without native Stop or new turn cannot certify identical old answer',()=>{
- const a=new AutoCycle(),old=modern(1,{finalAction:false,nativeStop:false,voiceIdle:false});a.observe(old,0);a.enable('goal','goal',0);a.claim();a.sent(0);
+ const a=new AutoCycle(),old=modern(1,{finalAction:false,nativeStop:false,voiceIdle:false});a.observe({...old,finalAction:true,voiceIdle:true},0);a.enable('goal','goal',0);a.claim();a.sent(0);
  a.observe({...old,running:true,idleSafe:false},100);a.observe({...old,finalAction:true,voiceIdle:true},1000);a.observe({...old,finalAction:true,voiceIdle:true},1000+FALLBACK_SETTLE);assert.equal(a.claim(),null);
 });
 
@@ -239,7 +239,9 @@ const {NATIVE_IDLE_SETTLE}=require('../automation.js');
 function blind(doc={},path='/c/blind',extra={}){return {pageDoc:doc,pagePath:path,user:'',assistant:'',userCount:0,assistantCount:0,tailAssistant:false,assistantBody:false,finalAction:false,voiceIdle:false,hasAnswer:false,running:false,nativeStop:false,streaming:false,blocked:'',contextSafe:true,idleSafe:true,draft:'',composer:{editor:{},attachments:false},...extra};}
 const blindBusy=s=>({...s,running:true,nativeStop:true,idleSafe:false});
 function blindStart(mode='goal'){
- const a=new AutoCycle(),idle=blind();a.observe(idle,0);a.enable(mode,'same goal',0);if(mode==='goal'){assert.equal(a.claim(),'same goal');assert.equal(a.sent(1),true);}return {a,idle};
+ const a=new AutoCycle(),idle=blind();
+ // Start the first Goal from a proven blank chat; the submitted turn then gets its own route.
+ a.observe(mode==='goal'?{...idle,pagePath:'/'}:idle,0);a.enable(mode,'same goal',0);if(mode==='goal'){assert.equal(a.claim(),'same goal');assert.equal(a.sent(1),true);}return {a,idle};
 }
 test('live 0/0 diagnostic unlocks exactly once after 8 seconds of native Stop-to-idle, for ten Goal rounds',()=>{
  const {a,idle}=blindStart();let t=100;
@@ -285,4 +287,88 @@ test('fallback readiness is revoked when composer becomes unsafe while another p
 test('0/0 staging must never submit on a different route or replacement document',()=>{
  const base=blind(),job={text:'goal',base,deadline:30000},send={disabled:false,getAttribute:()=>null};const draft={...base,draft:'goal',idleSafe:false,composer:{editor:{},send,attachments:false}};
  assert.equal(stageDecision(job,draft,100),'click');assert.equal(stageDecision(job,{...draft,pagePath:'/c/other'},100),'changed');assert.equal(stageDecision(job,{...draft,pageDoc:{}},100),'changed');
+});
+
+test('Goal edit while awaiting a reply cannot replay the previous completed answer',()=>{
+ const a=new AutoCycle(),old=modern(1);a.observe(old,0);a.enable('goal','first goal',0);assert.equal(a.claim(),'first goal');a.sent(1);
+ a.observe(old,100);a.enable('goal','edited goal',100);assert.equal(a.claim(),null);
+ a.observe(old,ACK_TIMEOUT+1000);assert.equal(a.claim(),null);
+ const done=modern(2);a.observe(done,30000);a.observe(done,30000+SETTLE-1);assert.equal(a.claim(),null);
+ a.observe(done,30000+SETTLE);assert.equal(a.claim(),'edited goal');assert.equal(a.claim(),null);
+});
+test('Goal edit during completion settling preserves the original stable interval',()=>{
+ const a=new AutoCycle();a.observe(modern(1),0);a.enable('goal','first goal',0);a.claim();a.sent(1);
+ const done=modern(2);a.observe(done,100);a.enable('goal','edited goal',100+SETTLE-1);assert.equal(a.claim(),null);
+ a.observe(done,100+SETTLE);assert.equal(a.claim(),'edited goal');assert.equal(a.claim(),null);
+});
+test('Goal edits after native Stop disappears keep its witness and remaining idle interval',()=>{
+ const {a,idle}=blindStart();a.observe(blindBusy(idle),10);a.observe(idle,100);
+ a.enable('goal','second goal',1000);assert.equal(a.claim(),null);
+ a.enable('goal','latest goal',7000);assert.equal(a.claim(),null);
+ a.observe(idle,100+NATIVE_IDLE_SETTLE-1);assert.equal(a.claim(),null);
+ a.observe(idle,100+NATIVE_IDLE_SETTLE);assert.equal(a.claim(),'latest goal');assert.equal(a.claim(),null);
+});
+test('initial Goal on partial answer without Stop waits for completion of that same answer',()=>{
+ const a=new AutoCycle(),partial=modern(2,{finalAction:false,voiceIdle:false,nativeStop:false});
+ a.observe(partial,0);a.enable('goal','next goal',0);assert.equal(a.claim(),null);
+ a.observe(partial,60000);assert.equal(a.claim(),null);
+ const done={...partial,finalAction:true};a.observe(done,61000);assert.equal(a.claim(),null);
+ a.observe(done,61000+FALLBACK_SETTLE);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+});
+test('initial Goal on an ambiguous existing chat waits for a genuine native completion',()=>{
+ const a=new AutoCycle(),idle=blind({},'/c/unknown');a.observe(idle,0);a.enable('goal','next goal',0);assert.equal(a.claim(),null);
+ a.observe(idle,60000);assert.equal(a.claim(),null);
+ a.observe(blindBusy(idle),60100);a.observe(idle,60200);a.observe(idle,60200+NATIVE_IDLE_SETTLE-1);assert.equal(a.claim(),null);
+ a.observe(idle,60200+NATIVE_IDLE_SETTLE);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+});
+test('initial Goal without a sample waits and can recover on a proven blank chat',()=>{
+ const a=new AutoCycle();a.enable('goal','next goal',0);assert.equal(a.claim(),null);
+ a.observe(null,100);assert.equal(a.claim(),null);
+ a.observe(blind({},'/'),200);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+});
+test('initial Goal without a sample cannot treat a partial first sample as completed',()=>{
+ const a=new AutoCycle();a.enable('goal','next goal',0);
+ const partial=modern(2,{finalAction:false,voiceIdle:false,nativeStop:false});a.observe(partial,100);assert.equal(a.claim(),null);
+ a.observe(partial,60000);assert.equal(a.claim(),null);
+ const done={...partial,finalAction:true,voiceIdle:true};a.observe(done,61000);a.observe(done,61000+FALLBACK_SETTLE);assert.equal(a.claim(),'next goal');
+});
+test('initial Goal may send on a proven blank chat or a completed idle answer',()=>{
+ for(const idle of [blind({},'/'),modern(1)]){
+  const a=new AutoCycle();a.observe(idle,0);a.enable('goal','next goal',0);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+ }
+});
+test('Goal edits while a reply is running send only the latest goal after completion',()=>{
+ const a=new AutoCycle();a.observe(modern(1),0);a.enable('goal','first goal',0);a.claim();a.sent(1);
+ const working=modern(2,{finalAction:false,voiceIdle:false,nativeStop:true,running:true,idleSafe:false});a.observe(working,100);
+ a.enable('goal','second goal',200);assert.equal(a.claim(),null);a.enable('goal','latest goal',300);assert.equal(a.claim(),null);
+ const done={...working,finalAction:true,voiceIdle:true,nativeStop:false,running:false,idleSafe:true};a.observe(done,1000);a.observe(done,1000+FALLBACK_SETTLE-1);assert.equal(a.claim(),null);
+ a.observe(done,1000+FALLBACK_SETTLE);assert.equal(a.claim(),'latest goal');assert.equal(a.claim(),null);
+});
+test('setting Goal during an awaiting Continue keeps the current reply pending',()=>{
+ const a=new AutoCycle();a.observe(modern(1),0);a.enable('continue','',0);
+ const previous=modern(2);a.observe({...previous,running:true,idleSafe:false},100);a.observe(previous,200);a.observe(previous,200+SETTLE);
+ assert.equal(a.claim(),'继续');a.sent(3000);a.enable('goal','next goal',3100);assert.equal(a.claim(),null);
+ a.observe(previous,60000);assert.equal(a.claim(),null);
+ const done=modern(3);a.observe(done,61000);a.observe(done,61000+SETTLE);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+});
+test('initial Goal can finish the same partial reply after its document is replaced on the same route',()=>{
+ const a=new AutoCycle(),partial=modern(2,{pageDoc:{},pagePath:'/c/initial',finalAction:false,voiceIdle:false,nativeStop:false});
+ a.observe(partial,0);a.enable('goal','next goal',0);assert.equal(a.claim(),null);
+ const remounted={...partial,pageDoc:{}};a.observe(remounted,100);a.observe(remounted,60000);assert.equal(a.claim(),null);
+ const done={...remounted,finalAction:true};a.observe(done,61000);a.observe(done,61000+FALLBACK_SETTLE-1);assert.equal(a.claim(),null);
+ a.observe(done,61000+FALLBACK_SETTLE);assert.equal(a.claim(),'next goal');assert.equal(a.claim(),null);
+});
+test('initial Goal cannot adopt a partial reply and completion from another route after document replacement',()=>{
+ const a=new AutoCycle(),partial=modern(2,{pageDoc:{},pagePath:'/c/initial',finalAction:false,voiceIdle:false,nativeStop:false});
+ a.observe(partial,0);a.enable('goal','next goal',0);
+ const other={...partial,pageDoc:{},pagePath:'/c/other'};a.observe(other,100);
+ const done={...other,finalAction:true};a.observe(done,200);a.observe(done,100000);assert.equal(a.claim(),null);
+});
+test('replacement document showing a completed reply immediately cannot inherit initial wait or native Stop',()=>{
+ for(const witnessedStop of [false,true]){
+  const a=new AutoCycle(),partial=modern(2,{pageDoc:{},pagePath:'/c/initial',finalAction:false,voiceIdle:false,nativeStop:false});
+  a.observe(partial,0);a.enable('goal','next goal',0);
+  if(witnessedStop)a.observe({...partial,nativeStop:true,running:true,idleSafe:false},100);
+  const done={...partial,pageDoc:{},finalAction:true,voiceIdle:true};a.observe(done,200);a.observe(done,100000);assert.equal(a.claim(),null);
+ }
 });

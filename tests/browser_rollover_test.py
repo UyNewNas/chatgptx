@@ -151,7 +151,7 @@ def enable_goal(page):
     page.get_by_role("button", name="单会话 Goal 开关", exact=True).click()
     dialog = page.get_by_role("dialog", name="设置会话 Goal", exact=True)
     dialog.get_by_role("textbox", name="Goal 内容", exact=True).fill(GOAL)
-    dialog.get_by_role("button", name="发送 Goal 并在每次回复完成后重复", exact=True).click()
+    dialog.locator("button.cgm-primary").click()
 
 
 def finish_rollover(page, errors, case):

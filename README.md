@@ -30,6 +30,8 @@ No API key, separate backend, or build step required.
 3. Enable Goal mode, enter an instruction such as "Continue the current implementation, run the relevant tests, and report any remaining blockers," then start the loop.
 4. Monitor the panes as their replies complete and the next messages are submitted. Stop or edit each Goal independently.
 
+Setting or editing a Goal during an unfinished reply saves the latest instruction and waits for that reply to complete before sending it.
+
 Goal mode repeats your instruction; it does not independently determine whether the task has been achieved. Supervise the loops and stop them when the work is done.
 
 ## Install
@@ -85,6 +87,7 @@ python tests/browser_completion_test.py
 python tests/browser_pro_completion_test.py
 python tests/browser_native_idle_test.py
 python tests/browser_rollover_test.py
+python tests/browser_goal_update_test.py
 ```
 
 These fixtures do not log into ChatGPT or send real messages. The full-extension local-navigation test is in `tests/browser_test.py` and requires an environment that permits local Chromium navigation.
