@@ -1,0 +1,12 @@
+# Local development artifacts
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+.playwright/
+.env
+.env.*
+*.zip
+*.sha256
+.DS_Store
+Thumbs.db
