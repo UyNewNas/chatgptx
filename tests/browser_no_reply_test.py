@@ -273,6 +273,9 @@ def refreshed_document_requires_manual_resume(browser, origin):
             assert native_editor(page).input_value() == DRAFT
             assert_blocked(page)
             native_editor(page).fill("")
+            # This fixture keeps its hidden Stop node mounted. The existing
+            # navigation guard conservatively confirms that explicit reload.
+            page.once("dialog", lambda dialog: dialog.accept())
             bar_button(page, "刷新异常会话").click()
             tick(page, page.evaluate("fixtureHarness.queue.remaining()"))
         else:
