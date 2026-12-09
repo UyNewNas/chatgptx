@@ -153,8 +153,14 @@ def paused_or_editing_errors_remain_visible(browser, origin):
 def authored_and_historical_errors_are_not_native_failures(browser, origin):
     for kind in ("user", "assistant", "old", "goal", "hidden", "retry"):
         page, errors = prepare(browser, origin)
+        # Establish authored/history fixtures before enabling Goal. Mutating a
+        # real user turn after activation must correctly invalidate readiness;
+        # that lifecycle protection is independent of failure classification.
+        if kind != "goal":
+            page.evaluate("kind=>fixtureHarness.state.panes[0].frame.contentWindow.addQuotedFailure(kind)", kind)
         save_goal(page, GOAL)
-        page.evaluate("kind=>fixtureHarness.state.panes[0].frame.contentWindow.addQuotedFailure(kind)", kind)
+        if kind == "goal":
+            page.evaluate("kind=>fixtureHarness.state.panes[0].frame.contentWindow.addQuotedFailure(kind)", kind)
         check(page, "!CGMAuto.sample(fixtureHarness.state.panes[0].doc).blocked", kind + " content is not a current native error")
         tick(page)
         tick(page, 500)
