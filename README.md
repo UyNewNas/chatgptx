@@ -34,6 +34,8 @@ Goals and ordinary messages share the native ChatGPT composer. Use Goal mode to 
 
 Saving a Goal during an unfinished reply waits for that reply to complete. On an existing idle chat whose turn/completion controls are unrecognized, the first Goal can start after eight continuous safe idle seconds. This initial permission is consumed on submission; an unchanged idle page cannot trigger another send.
 
+Native timeout or missing-response errors immediately block that pane with a refresh-required message. If two consecutive automatic submissions have no verified substantive reply, a third submission is blocked. Long-running generation alone is not an error. Pause/resume, edits and mode switches cannot clear the block. Use the Goal bar's refresh action, then manually resume the retained Goal after the pane reloads; other panes continue independently.
+
 Goal mode repeats your instruction; it does not independently determine whether the task has been achieved. Supervise the loops and stop them when the work is done.
 
 ## Install

@@ -34,6 +34,9 @@ jobs:
       - run: python tests/browser_goal_composer_test.py
         env:
           CHATGPTX_SCREENSHOT_DIR: artifacts/goal-composer
+      - run: python tests/browser_no_reply_test.py
+        env:
+          CHATGPTX_SCREENSHOT_DIR: artifacts/goal-composer
       - name: Collect native Goal UI previews
         if: always()
         uses: actions/upload-artifact@v4

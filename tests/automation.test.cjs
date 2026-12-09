@@ -243,15 +243,16 @@ function blindStart(mode='goal'){
  // Start the first Goal from a proven blank chat; the submitted turn then gets its own route.
  a.observe(mode==='goal'?{...idle,pagePath:'/'}:idle,0);a.enable(mode,'same goal',0);if(mode==='goal'){assert.equal(a.claim(),'same goal');assert.equal(a.sent(1),true);}return {a,idle};
 }
-test('live 0/0 diagnostic unlocks exactly once after 8 seconds of native Stop-to-idle, for ten Goal rounds',()=>{
- const {a,idle}=blindStart();let t=100;
- for(let i=0;i<10;i++){
-  a.observe(blindBusy(idle),t);assert.equal(a.claim(),null);a.observe(idle,t+100);
-  assert.match(a.diagnostics(),/完成证据: native-stop-idle/);assert.equal(a.phase,'settling');
-  a.observe(idle,t+100+NATIVE_IDLE_SETTLE-1);assert.equal(a.claim(),null);
-  a.observe(idle,t+100+NATIVE_IDLE_SETTLE);assert.equal(a.claim(),'same goal');assert.equal(a.claim(),null);a.sent(t+100+NATIVE_IDLE_SETTLE);assert.equal(a.mode,'goal');assert.equal(a.count,i+2);
-  a.observe(idle,t+100+NATIVE_IDLE_SETTLE+1);assert.equal(a.claim(),null);t+=15000;
- }
+test('blind native Stop-to-idle allows a second Goal but blocks a third without a concrete reply',()=>{
+ const {MAX_UNANSWERED_GOALS}=require('../automation.js');assert.equal(MAX_UNANSWERED_GOALS,2);
+ const {a,idle}=blindStart();assert.equal(a.noReplyCount,1);
+ a.observe(blindBusy(idle),100);a.observe(idle,200);assert.match(a.diagnostics(),/完成证据: native-stop-idle/);
+ a.observe(idle,200+NATIVE_IDLE_SETTLE-1);assert.equal(a.claim(),null);
+ a.observe(idle,200+NATIVE_IDLE_SETTLE);assert.equal(a.claim(),'same goal');assert.equal(a.claim(),null);a.sent(200+NATIVE_IDLE_SETTLE);
+ assert.equal(a.count,2);assert.equal(a.noReplyCount,2);
+ a.observe(blindBusy(idle),10000);a.observe(idle,10100);a.observe(idle,10100+NATIVE_IDLE_SETTLE);
+ assert.equal(a.claim(),null);assert.equal(a.phase,'blocked');assert.equal(a.mode,'off');assert.match(a.fault,/会话异常，需要刷新/);
+ a.observe(idle,1000000);assert.equal(a.claim(),null);assert.equal(a.count,2);
 });
 test('native fallback also applies to opted-in Continue and mid-generation Goal',()=>{
  const {a,idle}=blindStart('continue');a.observe(idle,60000);assert.equal(a.claim(),null);
@@ -454,4 +455,62 @@ test('initial idle readiness waiting for the scheduler cannot transfer to a diff
   const moved=change(idle);a.observe(moved,INITIAL_IDLE_WAIT+1);assert.equal(a.claim(),null);
   a.observe(moved,100000);assert.equal(a.claim(),null);
  }
+});
+
+
+// v2.4.1: repeated native Stop transitions are not proof of substantive replies.
+test('native reply error latches a refresh-required fault and cannot be cleared by edits or stop',()=>{
+ const a=new AutoCycle(),old=modern(1);a.observe(old,0);a.enable('goal','goal',0);a.claim();a.sent(1);
+ a.observe({...old,blocked:'error',idleSafe:false},100);
+ assert.equal(a.mode,'off');assert.equal(a.phase,'blocked');assert.match(a.fault,/会话异常，需要刷新/);
+ const reason=a.fault;a.observe(old,100000);assert.equal(a.fault,reason);assert.equal(a.claim(),null);
+ assert.equal(a.enable('goal','edited goal',100001),false);assert.equal(a.enable('continue','',100002),false);
+ assert.equal(a.canConfirm(),false);assert.equal(a.confirmCompleted(100003),false);
+ a.stop('manual stop');assert.equal(a.phase,'blocked');assert.equal(a.fault,reason);assert.equal(a.status(),reason);
+ a.reset();assert.equal(a.fault,'');assert.equal(a.noReplyCount,0);a.observe(old,110000);
+ assert.equal(a.enable('goal','new goal',110000),true);assert.equal(a.claim(),'new goal');
+});
+test('a new completed substantive assistant reply resets the unanswered Goal budget for continued work',()=>{
+ const a=new AutoCycle();a.observe(modern(1,{assistantSubstantive:true}),0);a.enable('goal','goal',0);
+ for(let i=1;i<=6;i++){
+  const t=i*5000;assert.equal(a.claim(),'goal');a.sent(t);assert.equal(a.noReplyCount,1);
+  const done=modern(i+1,{assistantSubstantive:true});a.observe(done,t+100);a.observe(done,t+100+SETTLE);
+  assert.equal(a.noReplyCount,0);assert.equal(a.mode,'goal');assert.equal(a.phase,'ready');assert.equal(a.fault,'');
+ }
+ assert.equal(a.count,6);
+});
+test('old reply controls and text changes on the same assistant cannot reset an unanswered Goal',()=>{
+ const a=new AutoCycle(),old=modern(1,{assistantSubstantive:true});a.observe(old,0);a.enable('goal','goal',0);a.claim();a.sent(1);
+ a.observe(old,ACK_TIMEOUT+100);assert.equal(a.noReplyCount,1);assert.equal(a.claim(),null);
+ const reformatted={...old,assistant:'same historical answer rendered again',assistantCount:3};
+ a.observe(reformatted,30000);a.observe(reformatted,60000);assert.equal(a.noReplyCount,1);assert.equal(a.claim(),null);
+});
+test('a completed status-only assistant shell cannot reset the unanswered Goal budget',()=>{
+ const a=new AutoCycle();a.observe(modern(1,{assistantSubstantive:true}),0);a.enable('goal','goal',0);a.claim();a.sent(1);
+ const status=modern(2,{assistantSubstantive:false});a.observe(status,100);a.observe(status,100+SETTLE);
+ assert.equal(a.noReplyCount,1);
+ // Later real content for this response is still allowed to supply completion evidence.
+ const done={...status,assistant:'a concrete final answer',assistantSubstantive:true};
+ a.observe(done,5000);a.observe(done,5000+SETTLE);assert.equal(a.noReplyCount,0);assert.equal(a.mode,'goal');
+});
+test('long native generation remains pending even after two submissions lack a verified reply',()=>{
+ const {a,idle}=blindStart();a.observe(blindBusy(idle),10);a.observe(idle,100);a.observe(idle,100+NATIVE_IDLE_SETTLE);
+ assert.equal(a.claim(),'same goal');a.sent(9000);assert.equal(a.noReplyCount,2);
+ a.observe(blindBusy(idle),9100);a.observe(blindBusy(idle),12*60*60*1000);
+ assert.equal(a.phase,'generating');assert.equal(a.mode,'goal');assert.equal(a.fault,'');assert.equal(a.claim(),null);assert.equal(a.count,2);
+});
+test('Goal editing and an explicit stop followed by enable preserve the unanswered budget',()=>{
+ const {a,idle}=blindStart();assert.equal(a.noReplyCount,1);
+ a.enable('goal','edited goal',100);assert.equal(a.noReplyCount,1);a.stop('user stopped');assert.equal(a.noReplyCount,1);
+ a.observe(idle,200);assert.equal(a.enable('goal','new goal',200),true);assert.equal(a.noReplyCount,1);
+ a.observe(idle,200+INITIAL_IDLE_WAIT);assert.equal(a.claim(),'new goal');a.sent(9000);assert.equal(a.noReplyCount,2);
+ a.observe(blindBusy(idle),9100);a.observe(idle,9200);a.observe(idle,9200+NATIVE_IDLE_SETTLE);
+ assert.equal(a.claim(),null);assert.equal(a.phase,'blocked');assert.match(a.fault,/会话异常，需要刷新/);
+});
+test('switching through Continue cannot launder an exhausted unanswered Goal budget',()=>{
+ const {a,idle}=blindStart();a.observe(blindBusy(idle),10);a.observe(idle,100);a.observe(idle,100+NATIVE_IDLE_SETTLE);
+ assert.equal(a.claim(),'same goal');a.sent(9000);assert.equal(a.noReplyCount,2);
+ a.enable('continue','',9100);assert.equal(a.noReplyCount,2);a.enable('goal','edited goal',9200);assert.equal(a.noReplyCount,2);
+ a.observe(blindBusy(idle),9300);a.observe(idle,9400);a.observe(idle,9400+NATIVE_IDLE_SETTLE);
+ assert.equal(a.claim(),null);assert.equal(a.phase,'blocked');assert.equal(a.count<=2,true);assert.match(a.fault,/会话异常，需要刷新/);
 });

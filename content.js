@@ -13,7 +13,7 @@
   const running=doc=>{try{return !!doc?.querySelector(STOP);}catch{return false;}};
   const hasDraft=doc=>{try{const n=doc?.querySelector('#prompt-textarea, [data-testid="prompt-textarea"], .ProseMirror[contenteditable="true"]');return !!(n&&(n.value||n.textContent||'').trim());}catch{return false;}};
   const busy=p=>{try{return running(p.frame?.contentDocument)||hasDraft(p.frame?.contentDocument);}catch{return false;}};
-  const goalSuspended=p=>!!(p.goalPaused||p.goalEditing);
+  const goalSuspended=p=>!!(p.auto.fault||p.goalPaused||p.goalEditing);
   const findRegion=()=>D.findChatLayout(document);
   function toast(t){if(!root)return;if(!toastEl){toastEl=el('div','cgm-toast');toastEl.setAttribute('role','status');root.append(toastEl);}toastEl.textContent=t;toastEl.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toastEl.hidden=true,4000);}
   function releaseShell(){const n=state.shell;if(n){n.removeAttribute('data-cgm-shell');n.inert=state.priorInert;}state.shell=null;}
@@ -53,13 +53,19 @@
   function status(p,s,text=''){p.status=s;p.noticeText.textContent=text;p.notice.hidden=s==='ready';p.retry.hidden=s!=='error';p.dismiss.hidden=s!=='error';updateControls();}
   function createFrame(p){const f=el('iframe','cgm-frame');f.title='ChatGPT 独立会话';f.setAttribute('data-cgm-frame','1');f.loading='eager';f.referrerPolicy='strict-origin-when-cross-origin';f.addEventListener('load',()=>{if(p.frame===f)syncFrame(p);});return f;}
   function makePane(url,title){const p={id:nextId++,url:chatURL(url)||HOME,title:title||'新会话',status:'queued',doc:null,childLayout:null,childBox:null,started:0,readySince:null,detached:null,childStyles:new WeakMap(),auto:new A.AutoCycle(),lastGoal:'',goalPaused:false,goalEditing:false,goalEditSession:null,nativeGoalBar:null,rollover:null,previousChat:null};if(state.autoDefault)p.auto.enable('continue');
-    p.node=el('section','cgm-pane');p.node.dataset.pane=String(p.id);const bar=el('div','cgm-pane-bar');bar.addEventListener('pointerdown',e=>{if(!e.target.closest('button'))select(p.id);});p.dot=el('span','cgm-indicator');p.index=el('span','cgm-pane-index');p.titleEl=el('span','cgm-pane-title');p.maxBtn=button('最大化','最大化此窗口',()=>maximize(p.id));p.previousBtn=button('旧聊天','在新标签页查看上一个已满的聊天',()=>{const url=chatURL(p.previousChat);if(url)window.open(url,'_blank','noopener');});p.previousBtn.hidden=true;bar.append(p.dot,p.index,p.titleEl,p.previousBtn,p.maxBtn,button('↗','在普通标签页中打开此会话',()=>openTab(p)),button('×','关闭此窗口',()=>closePane(p.id)));p.frame=createFrame(p);p.notice=el('div','cgm-notice');p.noticeText=el('span',null,'等待加载…');p.retry=button('重试','手动重新加载此会话',()=>navigate(p,p.url,p.title,true));p.dismiss=button('隐藏','隐藏提示',()=>p.notice.hidden=true);p.notice.append(p.noticeText,p.retry,button('新标签','在普通标签页中打开此会话',()=>openTab(p)),p.dismiss);p.retry.hidden=p.dismiss.hidden=true;const autoBar=el('div','cgm-auto-bar');p.autoBtn=button('继续：关','单会话自动继续开关',()=>toggleContinue(p),'cgm-auto-switch');p.goalBtn=button('Goal：关','单会话 Goal 开关',()=>{if(p.auto.mode==='goal')toggleGoalPause(p);else openGoal(p);},'cgm-auto-switch');p.goalEdit=button('编辑','编辑当前 Goal',()=>openGoal(p));p.goalEdit.hidden=true;p.autoLabel=el('span','cgm-auto-label');p.autoLabel.setAttribute('role','status');p.diagBtn=button('诊断','查看本窗口的回复完成判定（不含聊天或 Goal 内容）',()=>{const report='CGM 2.4.0\n'+p.auto.diagnostics();window.prompt('复制诊断信息（不含聊天正文或 Goal）',report);});p.diagBtn.hidden=true;p.confirmBtn=button('确认完成','仅当本轮确已完成时，手动确认一次并恢复循环',()=>{const s=refreshSample(p);if(!s)return;p.auto.observe(s);if(!p.auto.canConfirm())return;if(!window.confirm('确认当前回复已经完整结束？确认后将恢复本窗口的自动发送，不会重载会话。'))return;const fresh=refreshSample(p);if(!fresh||!A.same(s,fresh))return;p.auto.observe(fresh);if(p.auto.confirmCompleted())updateAutomationControls();},'cgm-auto-switch');p.confirmBtn.hidden=true;autoBar.append(p.autoBtn,p.goalBtn,p.goalEdit,p.autoLabel,p.confirmBtn,p.diagBtn);p.node.append(bar,autoBar,p.frame,p.notice);root.append(p.node);return p;}
+    p.node=el('section','cgm-pane');p.node.dataset.pane=String(p.id);const bar=el('div','cgm-pane-bar');bar.addEventListener('pointerdown',e=>{if(!e.target.closest('button'))select(p.id);});p.dot=el('span','cgm-indicator');p.index=el('span','cgm-pane-index');p.titleEl=el('span','cgm-pane-title');p.maxBtn=button('最大化','最大化此窗口',()=>maximize(p.id));p.previousBtn=button('旧聊天','在新标签页查看上一个已满的聊天',()=>{const url=chatURL(p.previousChat);if(url)window.open(url,'_blank','noopener');});p.previousBtn.hidden=true;bar.append(p.dot,p.index,p.titleEl,p.previousBtn,p.maxBtn,button('↗','在普通标签页中打开此会话',()=>openTab(p)),button('×','关闭此窗口',()=>closePane(p.id)));p.frame=createFrame(p);p.notice=el('div','cgm-notice');p.noticeText=el('span',null,'等待加载…');p.retry=button('重试','手动重新加载此会话',()=>navigate(p,p.url,p.title,true));p.dismiss=button('隐藏','隐藏提示',()=>p.notice.hidden=true);p.notice.append(p.noticeText,p.retry,button('新标签','在普通标签页中打开此会话',()=>openTab(p)),p.dismiss);p.retry.hidden=p.dismiss.hidden=true;const autoBar=el('div','cgm-auto-bar');p.autoBtn=button('继续：关','单会话自动继续开关',()=>toggleContinue(p),'cgm-auto-switch');p.goalBtn=button('Goal：关','单会话 Goal 开关',()=>{if(p.auto.mode==='goal')toggleGoalPause(p);else openGoal(p);},'cgm-auto-switch');p.goalEdit=button('编辑','编辑当前 Goal',()=>openGoal(p));p.goalEdit.hidden=true;p.autoLabel=el('span','cgm-auto-label');p.autoLabel.setAttribute('role','status');p.diagBtn=button('诊断','查看本窗口的回复完成判定（不含聊天或 Goal 内容）',()=>{const report='CGM 2.4.1\n'+p.auto.diagnostics();window.prompt('复制诊断信息（不含聊天正文或 Goal）',report);});p.diagBtn.hidden=true;p.confirmBtn=button('确认完成','仅当本轮确已完成时，手动确认一次并恢复循环',()=>{const s=refreshSample(p);if(!s)return;p.auto.observe(s);if(!p.auto.canConfirm())return;if(!window.confirm('确认当前回复已经完整结束？确认后将恢复本窗口的自动发送，不会重载会话。'))return;const fresh=refreshSample(p);if(!fresh||!A.same(s,fresh))return;p.auto.observe(fresh);if(p.auto.confirmCompleted())updateAutomationControls();},'cgm-auto-switch');p.confirmBtn.hidden=true;autoBar.append(p.autoBtn,p.goalBtn,p.goalEdit,p.autoLabel,p.confirmBtn,p.diagBtn);p.node.append(bar,autoBar,p.frame,p.notice);root.append(p.node);return p;}
   function detachFrame(p){p.detached?.();p.detached=null;p.nativeGoalBar?.node.remove();p.nativeGoalBar=null;p.doc=null;p.childLayout=null;p.childBox=null;p.childStyles=new WeakMap();}
-  function attachFrameDoc(p,doc,url){if(p.doc&&p.doc!==doc){
+  function attachFrameDoc(p,doc,url){
+    const faultDoc=p.auto.faultSource?.pageDoc||p.doc,recovered=!!(p.auto.fault&&faultDoc&&faultDoc!==doc);
+    if(recovered){stopPaneAuto(p);p.auto.reset();p.auto.reason='页面已刷新，需重新启用';}
+    if(p.doc&&p.doc!==doc){
     const oldKey=conversationKey(p.url),newKey=conversationKey(url);
     const continuingRollover=p.status==='loading'&&p.rollover&&p.auto.phase==='rolling'&&isFreshRoute(p.url,p.rollover.target)&&isFreshRoute(url,p.rollover.target);
+    // A genuine same-chat refresh renews the document's reply observations.
+    // Context rollover retains its budget, so empty new chats cannot evade it.
+    if(!recovered&&!continuingRollover&&oldKey&&oldKey===newKey)p.auto.resetReplyBudget();
     const preserveGoal=p.auto.mode==='goal'&&(continuingRollover||(oldKey&&oldKey===newKey)||(!oldKey&&newKey&&p.auto.count>0&&['awaiting','generating','settling'].includes(p.auto.phase)));
-    if(!preserveGoal){stopPaneAuto(p,'页面已重载，需重新启用');p.auto.last=null;p.auto.lastIdle=null;p.lastGoal='';}
+    if(!preserveGoal){stopPaneAuto(p,'页面已重载，需重新启用');p.auto.last=null;p.auto.lastIdle=null;if(!recovered||oldKey!==newKey)p.lastGoal='';}
     else if(sendJob?.pane===p){const job=sendJob;sendJob=null;p.auto.waitForTurn('页面重载，等待新回复确认',job.base);}
   }detachFrame(p);p.doc=doc;const activate=()=>select(p.id);
     const manual=e=>{
@@ -156,7 +162,7 @@
   function queuePane(url,title){const p=makePane(url,title);state.panes.push(p);queue.enqueue(p.id);return p;}
   function addPane(url=HOME,title=''){url=chatURL(url);if(!url){toast('仅支持 ChatGPT 会话链接。');return null;}const old=existing(url);if(old){select(old.id);return old;}if(state.panes.length>=MAX_PANES){toast(`最多 ${MAX_PANES} 个会话。`);return null;}if(!warnShell([url]))return null;const p=queuePane(url,title||(conversationKey(url)?'会话':'新会话'));state.active=p.id;state.max=null;updateControls();scheduleLayout();save();pump();return p;}
   function warnShell(urls){const k=conversationKey(location.href);return !k||!urls.some(u=>conversationKey(u)===k)||!running(document)||window.confirm('原始页面中的该会话仍在生成。新窗口会重新打开同一会话，生成状态可能暂不同步。确定继续？');}
-  function navigate(p,url,title,force=false){const safe=chatURL(url);if(!safe)return;const old=existing(safe);if(!force&&old){select(old.id);return;}if(!force&&!conversationKey(safe)&&p.url===safe&&p.status==='ready'){select(p.id);return;}if(busy(p)&&!window.confirm('该窗口可能正在生成或含未发送草稿。确定切换或重载？'))return;if(!warnShell([safe]))return;queue.cancel(p.id);stopPaneAuto(p,'会话切换，需重新启用');p.auto.last=null;p.auto.lastIdle=null;p.lastGoal='';if(!force)p.previousChat=null;detachFrame(p);const oldFrame=p.frame;p.frame=createFrame(p);oldFrame.replaceWith(p.frame);p.url=safe;p.title=title||(conversationKey(safe)?'会话':'新会话');status(p,'queued','等待加载…');queue.enqueue(p.id,force);if(force)queue.resume();select(p.id);updateControls();save();pump();}
+  function navigate(p,url,title,force=false){const safe=chatURL(url);if(!safe)return;const old=existing(safe);if(!force&&old){select(old.id);return;}if(!force&&!conversationKey(safe)&&p.url===safe&&p.status==='ready'){select(p.id);return;}if(busy(p)&&!window.confirm('该窗口可能正在生成或含未发送草稿。确定切换或重载？'))return;if(!warnShell([safe]))return;const retained=force&&p.auto.fault&&safe===p.url?p.lastGoal:'';queue.cancel(p.id);stopPaneAuto(p,'会话切换，需重新启用');p.auto.last=null;p.auto.lastIdle=null;p.lastGoal=retained;if(!force)p.previousChat=null;detachFrame(p);const oldFrame=p.frame;p.frame=createFrame(p);oldFrame.replaceWith(p.frame);p.url=safe;p.title=title||(conversationKey(safe)?'会话':'新会话');status(p,'queued','等待加载…');queue.enqueue(p.id,force);if(force)queue.resume();select(p.id);updateControls();save();pump();}
   function removePane(p){queue.cancel(p.id);stopPaneAuto(p);detachFrame(p);p.node.remove();state.panes=state.panes.filter(x=>x!==p);if(state.max===p.id)state.max=null;if(state.active===p.id)state.active=state.panes[0]?.id??null;}
   function closePane(id){const p=state.panes.find(x=>x.id===id);if(!p)return;if(busy(p)&&!window.confirm('该窗口可能正在生成或含未发送草稿。确定关闭？'))return;if(state.panes.length===1){disable(false);return;}removePane(p);updateControls();scheduleLayout();save();pump();}
   function setLayout(l){state.layout=l;state.max=null;updateControls();scheduleLayout();save();}
@@ -218,8 +224,10 @@
     return s;
   }
   function savePaneGoal(p,value){
+    if(goalBlocked(p))return false;
     const goal=A.normalize(value);if(!goal)return false;
     const s=cancelPaneSend(p);
+    if(goalBlocked(p,s))return false;
     // A missing fresh document cannot authorize the first send from an old
     // idle sample. Active waiting/rollover state remains intact until sampling
     // resumes; queued/loading new-chat navigation must not be cancelled.
@@ -242,14 +250,19 @@
     const eligible=state.panes.filter(p=>p.auto.mode!=='goal'),on=eligible.filter(p=>p.auto.mode==='continue').length;
     if(globalAutoBtn){const all=eligible.length>0&&on===eligible.length,enabled=state.autoDefault||all;globalAutoBtn.textContent=`全局继续：${enabled?'开':on?'部分':'关'}${on!==eligible.length&&on?` ${on}/${eligible.length}`:''}`;globalAutoBtn.setAttribute('aria-pressed',String(enabled));globalAutoBtn.dataset.mixed=String(on>0&&!all);}
     if(allStopBtn)allStopBtn.disabled=!state.autoDefault&&!state.panes.some(p=>p.auto.mode!=='off');
-    for(const p of state.panes){syncNativeGoalBar(p);if(!p.autoBtn)continue;const cont=p.auto.mode==='continue',goal=p.auto.mode==='goal';p.autoBtn.textContent=`继续：${cont?'开':'关'}`;p.autoBtn.setAttribute('aria-pressed',String(cont));p.goalBtn.textContent=`Goal：${goal?p.goalPaused?'暂停':'开':'关'}`;p.goalBtn.setAttribute('aria-pressed',String(goal&&!p.goalPaused));p.goalEdit.hidden=!goal&&!p.lastGoal;if(p.diagBtn)p.diagBtn.hidden=p.auto.mode==='off';if(p.confirmBtn)p.confirmBtn.hidden=goalSuspended(p)||!(p.auto.canConfirm()&&Date.now()>=p.auto.deadline);
-      const label=p.goalEditing?'正在编辑 Goal':p.goalPaused?'Goal 已暂停':p.rollover?'上下文耗尽 · 续接新聊天':p.auto.mode!=='off'&&p.status!=='ready'?'待会话加载':p.auto.status();p.autoLabel.textContent=label+(p.auto.count&&p.auto.mode!=='off'?` · 已发 ${p.auto.count} 次`:'')+(goal&&p.auto.rollovers?` · 续接 ${p.auto.rollovers} 次`:'');p.autoLabel.title=`${label}\n${p.auto.diagnostics()}`;p.autoLabel.dataset.enabled=String(p.auto.mode!=='off'&&!p.goalPaused);}
+    for(const p of state.panes){syncNativeGoalBar(p);if(!p.autoBtn)continue;const cont=p.auto.mode==='continue',goal=p.auto.mode==='goal',fault=!!p.auto.fault;p.autoBtn.textContent=`继续：${cont?'开':'关'}`;p.autoBtn.setAttribute('aria-pressed',String(cont));p.goalBtn.textContent=`Goal：${fault?'阻塞':goal?p.goalPaused?'暂停':'开':'关'}`;p.goalBtn.setAttribute('aria-pressed',String(goal&&!p.goalPaused));p.autoBtn.disabled=p.goalBtn.disabled=p.goalEdit.disabled=fault;p.goalEdit.hidden=!goal&&!p.lastGoal;if(p.diagBtn)p.diagBtn.hidden=p.auto.mode==='off'&&!fault;if(p.confirmBtn)p.confirmBtn.hidden=goalSuspended(p)||!(p.auto.canConfirm()&&Date.now()>=p.auto.deadline);
+      const label=p.auto.fault||(p.goalEditing?'正在编辑 Goal':p.goalPaused?'Goal 已暂停':p.rollover?'上下文耗尽 · 续接新聊天':p.auto.mode!=='off'&&p.status!=='ready'?'待会话加载':p.auto.status());p.autoLabel.textContent=label+(p.auto.count&&p.auto.mode!=='off'?` · 已发 ${p.auto.count} 次`:'')+(goal&&p.auto.rollovers?` · 续接 ${p.auto.rollovers} 次`:'');p.autoLabel.title=`${label}\n${p.auto.diagnostics()}`;p.autoLabel.dataset.enabled=String(p.auto.mode!=='off'&&!p.goalPaused);p.autoLabel.dataset.blocked=String(fault);}
+  }
+  function goalBlocked(p,s=null){
+    if(s?.blocked==='error'&&!p.auto.fault){p.auto.observe(s);if(!p.auto.fault)p.auto.block('页面提示回复失败或网络异常');}
+    if(!p.auto.fault)return false;toast(p.auto.fault);updateAutomationControls();return true;
   }
   // Goal is edited in the native composer. The pane flag suspends only this
   // pane's dispatch; its in-flight reply and completion evidence keep updating.
   function openGoal(p){
+    if(goalBlocked(p))return false;
     if(p.goalEditing){p.goalEditSession?.editor?.focus?.({preventScroll:true});return true;}
-    const initial=refreshSample(p);if(!initial?.composer?.editor){toast('等待本窗口的原生输入框加载后再编辑 Goal。');return false;}
+    const initial=refreshSample(p);if(goalBlocked(p,initial))return false;if(!initial?.composer?.editor){toast('等待本窗口的原生输入框加载后再编辑 Goal。');return false;}
     p.goalEditing=true;
     const s=cancelPaneSend(p,'编辑 Goal；等待当前回复或手动草稿完成'),editor=s?.composer?.editor;
     if(!s||!editor){p.goalEditing=false;updateAutomationControls();return false;}
@@ -272,8 +285,10 @@
     p.goalEditing=false;p.goalEditSession=null;p.goalComposing=false;updateAutomationControls();syncNativeGoalBar(p);return true;
   }
   function saveNativeGoal(p){
+    if(goalBlocked(p))return false;
     const session=p.goalEditSession;if(!p.goalEditing||!session)return false;
     const s=refreshSample(p),editor=s?.composer?.editor;
+    if(goalBlocked(p,s))return false;
     if(!s||s.pageDoc!==session.doc||s.pagePath!==session.pagePath||editor!==session.editor){
       toast('输入框已更新，请取消后重新编辑 Goal。');syncNativeGoalBar(p,s);return false;
     }
@@ -289,6 +304,7 @@
     const saved=savePaneGoal(p,goal);updateAutomationControls();syncNativeGoalBar(p);return saved;
   }
   function toggleGoalPause(p){
+    if(goalBlocked(p,refreshSample(p)))return false;
     if(p.auto.mode!=='goal'){
       if(!p.lastGoal)return openGoal(p);
       if(!savePaneGoal(p,p.lastGoal)){updateAutomationControls();return false;}
@@ -326,7 +342,7 @@
   function syncNativeGoalBar(p,s=null){
     const doc=p.doc;if(!doc?.createElement||!doc.querySelector)return;
     const goal=p.auto.goal||p.lastGoal||'';
-    if(!goal&&!p.goalEditing){p.nativeGoalBar?.node.remove();p.nativeGoalBar=null;return;}
+    if(!goal&&!p.goalEditing&&!p.auto.fault){p.nativeGoalBar?.node.remove();p.nativeGoalBar=null;return;}
     const current=s?.pageDoc===doc?s:p.goalEditing?refreshSample(p):null;
     const c=current?current.composer:A.composer(doc),editor=c?.editor;
     if(!editor?.isConnected)return;
@@ -340,31 +356,34 @@
       const copy=make('div','cgm-native-goal-copy'),summary=make('div','cgm-native-goal-summary'),label=make('span','cgm-native-goal-label','Goal'),text=make('span','cgm-native-goal-text'),hint=make('div','cgm-native-goal-hint'),actions=make('div','cgm-native-goal-actions');summary.append(label,text);copy.append(summary,hint);
       const action=(text,label,handler,cls='')=>{const b=make('button','cgm-native-goal-action '+cls,text);b.type='button';b.setAttribute('aria-label',label);b.title=label;b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();handler();});actions.append(b);return b;};
       const save=action('保存','保存原生输入框为 Goal',()=>saveNativeGoal(p),'cgm-native-goal-save'),cancel=action('取消','取消 Goal 编辑',()=>cancelGoalEdit(p));
-      const pause=action('暂停','暂停 Goal',()=>toggleGoalPause(p)),edit=action('编辑','编辑 Goal',()=>openGoal(p)),remove=action('删除','删除 Goal',()=>deleteGoal(p));
-      node.append(copy,actions);anchor.parentNode.insertBefore(node,anchor);card={node,doc,anchor,text,hint,save,cancel,pause,edit,remove};p.nativeGoalBar=card;
+      const pause=action('暂停','暂停 Goal',()=>toggleGoalPause(p)),edit=action('编辑','编辑 Goal',()=>openGoal(p)),remove=action('删除','删除 Goal',()=>deleteGoal(p)),refresh=action('刷新','刷新异常会话',()=>{if(p.auto.fault)navigate(p,p.url,p.title,true);});
+      node.append(copy,actions);anchor.parentNode.insertBefore(node,anchor);card={node,doc,anchor,text,hint,save,cancel,pause,edit,remove,refresh};p.nativeGoalBar=card;
     }
-    const editing=!!p.goalEditing,paused=!!p.goalPaused,active=p.auto.mode==='goal',session=p.goalEditSession;
+    const editing=!!p.goalEditing,paused=!!p.goalPaused,active=p.auto.mode==='goal',session=p.goalEditSession,fault=!!p.auto.fault;
     const valid=!!session&&session.doc===doc&&session.editor===editor&&session.pagePath===(doc.location?.pathname||'');
-    card.node.dataset.state=editing?'editing':paused?'paused':active?'active':'off';card.node.dataset.paused=String(paused);
-    const summary=editing?'在下方输入目标':goal.replace(/\s+/g,' ');
+    card.node.dataset.state=fault?'blocked':editing?'editing':paused?'paused':active?'active':'off';card.node.dataset.paused=String(paused);
+    const summary=editing&&!fault?'在下方输入目标':goal.replace(/\s+/g,' ')||'自动发送已阻塞';
     if(card.text.textContent!==summary)card.text.textContent=summary;card.text.title=editing?'当前原生输入框用于编辑 Goal':goal;
-    const hint=editing?(!valid?'输入框已更新，请取消后重新编辑':c.attachments?'请先移除附件 · Goal 只保存文字':current?.contextSafe!==true?'等待弹窗关闭或输入框恢复':session.hadDraft?'原草稿已保留 · 保存后作为 Goal':'Enter 保存 · Shift+Enter 换行'):paused?'已暂停':active?p.auto.status()+(p.auto.count?` · 已发 ${p.auto.count} 次`:''):'已停止';
+    const hint=p.auto.fault||(editing?(!valid?'输入框已更新，请取消后重新编辑':c.attachments?'请先移除附件 · Goal 只保存文字':current?.contextSafe!==true?'等待弹窗关闭或输入框恢复':session.hadDraft?'原草稿已保留 · 保存后作为 Goal':'Enter 保存 · Shift+Enter 换行'):paused?'已暂停':active?p.auto.status()+(p.auto.count?` · 已发 ${p.auto.count} 次`:''):p.auto.status());
     if(card.hint.textContent!==hint)card.hint.textContent=hint;
     card.save.hidden=card.cancel.hidden=!editing;card.pause.hidden=card.edit.hidden=card.remove.hidden=editing;
-    card.save.disabled=!valid||!!c.attachments||current?.contextSafe!==true||!A.normalize(A.readEditor(editor));
+    card.refresh.hidden=!fault;card.pause.disabled=card.edit.disabled=fault;
+    card.save.disabled=fault||!valid||!!c.attachments||current?.contextSafe!==true||!A.normalize(A.readEditor(editor));
     const resume=paused||!active;card.pause.textContent=resume?'继续':'暂停';card.pause.setAttribute('aria-label',resume?'继续 Goal':'暂停 Goal');card.pause.title=resume?'继续 Goal':'暂停 Goal';
   }
   function observeAutomation(){
     if(!state.enabled)return;const now=Date.now(),samples=new Map();
     for(const p of state.panes){const s=refreshSample(p);if(!s){p.auto.sampleUnavailable(now);continue;}samples.set(p,s);if(s.blocked==='limit'&&(state.autoDefault||state.panes.some(x=>x.auto.mode!=='off'))){stopAllAuto('临时限制，自动发送全部停止');break;}p.auto.observe(s,now);}
     if(sendJob){const job=sendJob,p=job.pane,s=samples.get(p);
-      if(p.auto.phase!=='claimed'||!state.panes.includes(p)||p.doc!==job.doc){sendJob=null;}
+      if(p.auto.fault){cancelPaneSend(p,p.auto.fault);}
+      else if(p.auto.phase!=='claimed'||!state.panes.includes(p)||p.doc!==job.doc){sendJob=null;}
       else if(goalSuspended(p)){cancelPaneSend(p,'Goal 已暂停或正在编辑；等待当前回复或手动草稿完成');}
       else if(!picker){
         const decision=A.stageDecision(job,s,now);
         if(decision==='click'){
-          const native=s.composer.send;sendJob=null;p.auto.sent(now);lastAutoSend=now;
-          try{native.click();}catch{p.auto.reason='原生发送未确认；请检查草稿，不自动重发';}
+          const native=s.composer.send;
+          if(!p.auto.sent(now)){cancelPaneSend(p,p.auto.fault);}
+          else{sendJob=null;lastAutoSend=now;try{native.click();}catch{p.auto.reason='原生发送未确认；请检查草稿，不自动重发';}}
         }else if(decision!=='wait'){
           sendJob=null;
           if(decision==='blocked'&&s?.blocked==='context'&&p.auto.mode==='goal'){

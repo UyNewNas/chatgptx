@@ -39,6 +39,7 @@ jobs:
       - run: python tests/browser_goal_update_test.py
       - run: python tests/browser_initial_goal_test.py
       - run: python tests/browser_goal_composer_test.py
+      - run: python tests/browser_no_reply_test.py
 
   publish:
     needs: validate

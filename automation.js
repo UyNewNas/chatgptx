@@ -17,8 +17,11 @@
   const CONTEXT=/(?:(?:maximum|max(?:imum)? allowed|length limit).{0,65}(?:length|conversation|chat|context)|(?:conversation|chat|context).{0,65}(?:maximum length|length limit|too long|full|exhausted|context window|limit on length)|(?:context window|context length).{0,40}(?:limit|exceeded|insufficient|full)|(?:maximum|exceeded).{0,30}context (?:window|length)|(?:对话|聊天|会话|上下文).{0,28}(?:最大长度|长度上限|长度限制|字数上限|过长|太长|已满|不足|耗尽|容量上限|(?:已)?达(?:到)?上限|空间不足)|(?:达到|超出|超过).{0,18}(?:对话|聊天|会话|上下文).{0,10}(?:长度|上限|限制)|(?:對話|聊天|會話|上下文).{0,28}(?:最大長度|長度上限|長度限制|過長|太長|已滿|不足|耗盡|(?:已)?達(?:到)?上限)|(?:会話|チャット|コンテキスト).{0,35}(?:最大長|上限|長すぎ|不足))/i;
   const NEW_CHAT=/(?:(?:start(?:ing)?|open(?:ing)?|create(?:ing)?|begin(?:ning)?).{0,30}(?:a\s+)?new (?:chat|conversation)|(?:开始|重新开始|开启|打开|新建|创建|另开|另起|发起|切换到).{0,12}(?:新(?:的)?(?:聊天|对话|会话)|一个(?:聊天|对话|会话))|(?:開始|重新開始|開啟|打開|新建|建立|另開).{0,12}(?:新(?:的)?(?:聊天|對話|會話)|一個(?:聊天|對話|會話))|(?:新建|创建|另开|另起|建立|另開|重新开始|重新開始)(?:一个|一個)?(?:聊天|对话|会话|對話|會話)|新しい(?:チャット|会話).{0,18}(?:開始|始め|開))/i;
   const NOTICE='[role="alert"], [role="status"], [data-testid*="error" i], [data-testid*="warning" i], [data-testid*="context-limit" i], [data-testid*="conversation-limit" i]';
-  const FAILED=/something went wrong|error (?:generating|occurred|processing)|failed to generate|network error|unable to generate|generation failed|生成.{0,12}(?:出错|失败)|网络错误|出现错误|出了点问题|发生错误|回复中断/i;
-  const SETTLE=2000, FALLBACK_SETTLE=4000, NATIVE_IDLE_SETTLE=8000, INITIAL_IDLE_SETTLE=8000, END_TIMEOUT=15000, ACK_TIMEOUT=20000, STAGE_TIMEOUT=15000, SEND_GAP=3000;
+  const FAILED=/something went wrong|error (?:generating|occurred|processing)|failed to generate|network error|unable to generate|generation failed|(?:message|request|response|connection|transmission).{0,24}(?:timed? out|timeout)|(?:did not|didn't|haven't|have not|could not|couldn't|no).{0,24}(?:receive|received|response).{0,24}(?:ChatGPT|response)|check (?:your |the )?(?:network|internet) connection|生成.{0,12}(?:出错|失败)|网络错误|出现错误|出了点问题|发生错误|回复中断|(?:消息|请求|回复|响应|传输|连接).{0,12}超时|未(?:能)?收到.{0,24}(?:回复|响应)|(?:检查|檢查).{0,8}(?:网络|網路|網絡).{0,4}(?:连接|連線|連接)|(?:訊息|訊息傳輸|請求|回覆|連線).{0,12}逾時/i;
+  const RETRY=/^(?:retry|try again|retry response|重试|重新尝试|再试一次|重試|重新嘗試|再試行)$/i;
+  const REPLY_UI='[hidden], [aria-hidden="true"], [role="status"], [role="alert"], [data-testid*="tool" i], [data-testid*="reasoning" i], [data-testid*="thinking" i], [data-message-type="tool"], [data-message-type="analysis"], details, summary, button, [data-cgm-ignore]';
+  const PROGRESS_ONLY=/^(?:(?:正在(?:思考|生成|运行命令|搜索|处理|加载)|思考中|生成中|thinking|working|loading|generating|running(?: tools?)?)[.。…!\s]*|(?:thought for|worked for|thinking for|思考了?|用时)\s*[\d\s.:分秒钟小時小时hms]+)$/i;
+  const SETTLE=2000, FALLBACK_SETTLE=4000, NATIVE_IDLE_SETTLE=8000, INITIAL_IDLE_SETTLE=8000, END_TIMEOUT=15000, ACK_TIMEOUT=20000, STAGE_TIMEOUT=15000, SEND_GAP=3000, MAX_UNANSWERED_GOALS=2;
   const all=(n,s)=>{try{return [...n.querySelectorAll(s)];}catch{return [];}};
   const visible=n=>{try{const r=n.getBoundingClientRect(),s=n.ownerDocument.defaultView.getComputedStyle(n);return n.isConnected&&r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'&&!n.closest('[hidden], [aria-hidden="true"]');}catch{return false;}};
   const first=(n,s)=>all(n,s).find(visible)||null;
@@ -31,6 +34,11 @@
   }
   const roleOf=n=>n?.getAttribute('data-turn')||n?.getAttribute('data-turn-role')||n?.getAttribute('data-message-author-role')||'';
   const textStamp=t=>{t=normalize(t);let h=2166136261;for(const c of t.slice(0,1024)+t.slice(-4096)){h^=c.charCodeAt(0);h=Math.imul(h,16777619);}return `${t.length}:${h>>>0}`;};
+  function replyText(n){
+    if(n?.matches?.(REPLY_UI))return '';
+    if(!n?.childNodes?.length)return normalize(n?.textContent);
+    return [...n.childNodes].map(c=>c.nodeType===3?c.textContent:c.nodeType===1?replyText(c):'').join(' ');
+  }
   // Group the outer article and nested author markers as ONE logical turn. New
   // Pro layouts can have tool/analysis blocks and only an outer data-turn role.
   // Read the current main thread, not any sidebar, editor, or portal history.
@@ -71,6 +79,10 @@
       const prose=role==='assistant'?all(t.root,'.markdown').filter(n=>!n.closest('[hidden], [aria-hidden="true"], pre, code, [role="status"]')):[];
       const raw=prose.length?prose.map(n=>normalize(n.textContent)).join('\n'):t.bodyNodes.map(n=>normalize(n.textContent)).join('\n');
       t.body=!!normalize(raw);t.stamp=`${t.key}:${textStamp(raw)}`;
+      if(role==='assistant'){
+        const text=normalize((prose.length?prose:t.bodyNodes).filter(n=>!n.closest(REPLY_UI)).map(replyText).join(' '));
+        t.substantive=!!text&&!PROGRESS_ONLY.test(text);
+      }
     }}
     return turns;
   }
@@ -120,6 +132,19 @@
     }
     return false;
   }
+  function failureNotice(doc,latest){
+    const main=doc.querySelector('#main, main, [role="main"], [data-testid="chat-container"]');if(!main)return false;
+    const safe=n=>visible(n)&&!n.closest(NOTICE_EXCLUDED)&&!n.querySelector(NOTICE_TURN+', [data-message-author-role], .markdown, pre, code, [contenteditable="true"], textarea, input, nav, aside');
+    const failed=n=>{const text=normalize(n.innerText||n.textContent);return text.length<=600&&FAILED.test(text);};
+    for(const n of all(main,NOTICE))if(safe(n)&&currentNotice(n,latest)&&failed(n))return true;
+    // Plain native failure cards need both actual failure wording and a retry
+    // action. A successful answer's ordinary Regenerate button is not a fault.
+    for(const n of all(main,'div, p, span, section').slice(-300)){
+      if(!safe(n)||!currentNotice(n,latest)||!failed(n))continue;
+      if(all(n,'button, [role="button"]').some(b=>visible(b)&&!b.closest(NOTICE_EXCLUDED)&&RETRY.test(normalize(b.innerText||b.textContent||b.getAttribute('aria-label')))))return true;
+    }
+    return false;
+  }
   function sample(doc){
     if(!doc?.documentElement)return null;
     const c=composer(doc),stop=first(doc,STOP),nativeStop=!!(c&&first(c.form,STOP));
@@ -134,9 +159,9 @@
     const replyControl=tail?finalControl(a):null;
     const voiceIdle=!!(c&&first(c.form,VOICE_IDLE));
     const latestNotice=latestNoticeTurn(doc,turns.at(-1)?.root);
-    let blocked=contextNotice(doc,user,assistant,latestNotice)?'context':'';
+    let blocked=contextNotice(doc,user,assistant,latestNotice)?'context':failureNotice(doc,latestNotice)?'error':'';
     for(const n of all(doc,NOTICE)){
-      if(!visible(n)||n.closest('.markdown, pre, code, [data-message-author-role="user"], textarea, [contenteditable="true"], [data-cgm-ignore]'))continue;
+      if(!visible(n)||n.closest('.markdown, pre, code, [data-message-author-role="user"], nav, aside, [role="navigation"], [role="menu"], textarea, [contenteditable="true"], [data-cgm-ignore]'))continue;
       const t=normalize(n.innerText||n.textContent);if(!t||t.length>1200)continue;
       if(!currentNotice(n,latestNotice))continue;
       // A native banner can put the warning in an alert and "Start a new chat"
@@ -151,7 +176,7 @@
     const editorOK=!!c&&!c.editor.disabled&&!c.editor.readOnly&&c.editor.getAttribute('aria-disabled')!=='true';
     const editors=all(doc,EDITOR).filter(n=>visible(n)&&!n.closest('[data-message-author-role], [role="dialog"], [role="menu"]')&&(n.tagName==='TEXTAREA'||n.isContentEditable));
     const migrationSafe=!running&&!modal&&!editors.some(n=>readEditor(n))&&(!editors.length||!!c)&&!c?.attachments&&!all(doc,ATTACH).some(n=>visible(n)&&!n.closest('[data-message-author-role]'));
-    return {pageDoc:doc,pagePath:doc.location?.pathname||'',running,nativeStop,streaming,assistantRoot:a?.root||null,userRoot:u?.root||null,replyControl,user:u?.stamp||'',assistant:a?.stamp||'',userKey:u?.key||'',assistantKey:a?.key||'',userOrder:u?.order??null,assistantOrder:a?.order??null,userCount:turns.filter(t=>t.role==='user').length,assistantCount:turns.filter(t=>t.role==='assistant').length,tailAssistant:!!tail,assistantBody:!!a?.body,finalAction,voiceIdle,hasAnswer:answer,blocked,migrationSafe,contextSafe:editorOK&&!modal&&!c.attachments,
+    return {pageDoc:doc,pagePath:doc.location?.pathname||'',running,nativeStop,streaming,assistantRoot:a?.root||null,userRoot:u?.root||null,replyControl,user:u?.stamp||'',assistant:a?.stamp||'',userKey:u?.key||'',assistantKey:a?.key||'',userOrder:u?.order??null,assistantOrder:a?.order??null,userCount:turns.filter(t=>t.role==='user').length,assistantCount:turns.filter(t=>t.role==='assistant').length,tailAssistant:!!tail,assistantBody:!!a?.body,assistantSubstantive:!!a?.substantive,finalAction,voiceIdle,hasAnswer:answer,blocked,migrationSafe,contextSafe:editorOK&&!modal&&!c.attachments,
       idleSafe:editorOK&&!modal&&!c.attachments&&!c.draft&&!running&&!blocked,draft:c?.draft||'',composer:c};
   }
   function replaceDraft(doc,editor,text,expected){
@@ -199,7 +224,7 @@
   // toolbar appears. Preserve the unfinished-turn witness independently of
   // the text fingerprint; a tool/activity node or stale old toolbar is not
   // enough. No timeout by itself authorizes another send.
-  const nativeTerminal=s=>!!(s?.tailAssistant&&s.assistantBody&&s.finalAction&&s.voiceIdle&&!s.running);
+  const nativeTerminal=s=>!!(s?.tailAssistant&&s.assistantBody&&s.assistantSubstantive!==false&&s.finalAction&&s.voiceIdle&&!s.running);
   function unfinishedWitness(s,b){
     if(!s?.nativeStop||!s.tailAssistant||s.finalAction||!s.assistant||!b)return null;
     if(!advanced(s,b,'assistant')&&!newTurn(s,b)&&b.finalAction!==false&&!(s.assistantRoot&&b.assistantRoot&&s.assistantRoot!==b.assistantRoot&&b.assistantRoot.isConnected))return null;
@@ -228,7 +253,7 @@
   }
   function answerEvidence(s,b,observedRunning=false,witness=null,nativeObserved=false,nativeSource=null){
     if(nativeIdleEvidence(s,b,observedRunning,nativeObserved,nativeSource))return 'native-stop-idle';
-    if(!b||!s.assistant)return '';
+    if(!b||!s.assistant||s.assistantSubstantive===false)return '';
     if(Number.isInteger(s.assistantOrder)&&Number.isInteger(b.assistantOrder)&&s.assistantOrder<b.assistantOrder)return '';
     const changed=s.assistant!==b.assistant,advance=advanced(s,b,'assistant');
     // Positive native completion evidence for the same rendered text / reused
@@ -256,7 +281,7 @@
   // Enabling Goal is not itself evidence that the current reply has finished.
   // A blank existing /c/ route can also mean unrecognized or loading history.
   const blankChat=s=>!!(s&&!s.running&&!s.blocked&&unknownTurns(s)&&s.pagePath&&!/\/c\/[^/]+/.test(s.pagePath));
-  const completedReply=s=>!!(s&&!s.running&&!s.blocked&&(s.tailAssistant&&s.assistantBody&&s.finalAction||s.hasAnswer&&s.finalAction===undefined));
+  const completedReply=s=>!!(s&&!s.running&&!s.blocked&&s.assistantSubstantive!==false&&(s.tailAssistant&&s.assistantBody&&s.finalAction||s.hasAnswer&&s.finalAction===undefined));
   function diagnostics(s,b,phase,observedRunning,witness=null,nativeObserved=false,nativeSource=null,evidence=null){
     if(!s)return '尚未读取会话 DOM';
     return [`状态: ${phase}`,`已识别用户/助手轮次: ${s.userCount??'?'}/${s.assistantCount??'?'}`,`用户更新: ${newTurn(s,b)?'是':'否'}`,`助手更新: ${s.assistant!==b?.assistant?'是':'否'}`,`助手轮次新增: ${advanced(s,b,'assistant')?'是':'否'}`,`最新轮次为助手: ${s.tailAssistant?'是':'否'}`,`回复操作栏: ${s.finalAction?'是':'否'}`,`语音空闲按钮: ${s.voiceIdle?'是':'否'}`,`生成中: ${s.running?'是':'否'}`,`曾观察到生成: ${observedRunning?'是':'否'}`,`输入框可用: ${s.idleSafe?'是':'否'}`,`识别到输入框: ${s.composer?'是':'否'}`,`有草稿: ${s.draft?'是':'否'}`,`原生停止按钮: ${s.nativeStop?'是':'否'}`,`本轮曾观察到原生停止按钮: ${nativeObserved?'是':'否'}`,`残留流式标记: ${s.streaming?'是':'否'}`,`识别当前未完成轮次: ${witness?'是':'否'}`,`发送环境安全: ${s.contextSafe?'是':'否'}`,`附件或上传状态: ${s.composer?.attachments?'是':'否'}`,`本轮 Stop 与当前页面一致: ${samePage(s,nativeSource)?'是':'否'}`,`完成证据: ${(evidence??answerEvidence(s,b,observedRunning,witness,nativeObserved,nativeSource))||'无'}`].join('\n');
@@ -271,10 +296,25 @@
     return now>=job.deadline?'timeout':'wait';
   }
   class AutoCycle{
-    constructor(){this.mode='off';this.goal='';this.last=null;this.lastIdle=null;this.phase='idle';this.reason='';this.base=null;this.stable=null;this.since=0;this.deadline=0;this.direct=false;this.count=0;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.rollovers=0;this.freshPending=false;this.initialPending=false;this.initialIdleSource=null;}
-    stop(reason=''){this.mode='off';this.phase='idle';this.reason=reason;this.base=null;this.stable=null;this.direct=false;this.goal='';this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.freshPending=false;this.initialPending=false;this.initialIdleSource=null;}
-    reset(){this.stop();this.last=null;this.lastIdle=null;this.count=0;}
+    constructor(){this.mode='off';this.goal='';this.last=null;this.lastIdle=null;this.phase='idle';this.reason='';this.base=null;this.stable=null;this.since=0;this.deadline=0;this.direct=false;this.count=0;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.rollovers=0;this.freshPending=false;this.initialPending=false;this.initialIdleSource=null;this.fault='';this.faultSource=null;this.noReplyCount=0;this.replyBase=null;}
+    stop(reason=''){this.mode='off';this.phase=this.fault?'blocked':'idle';this.reason=this.fault||reason;this.base=null;this.stable=null;this.direct=false;this.goal='';this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.freshPending=false;this.initialPending=false;this.initialIdleSource=null;}
+    // Clearing this latch requires a fresh document in content.js. Ordinary
+    // stop, edit, pause/resume and mode switches retain the unanswered budget.
+    resetReplyBudget(){this.noReplyCount=0;this.replyBase=null;}
+    reset(){this.fault='';this.faultSource=null;this.resetReplyBudget();this.stop();this.last=null;this.lastIdle=null;this.count=0;}
+    block(detail){this.stop();this.fault=`会话异常，需要刷新 · ${detail}`;this.faultSource=this.last;this.phase='blocked';this.reason=this.fault;return false;}
+    verifyReply(s){
+      if(!this.replyBase||!this.noReplyCount||!s||s.running||s.blocked||s.assistantSubstantive===false)return false;
+      if(this.replyBase.pageDoc&&s.pageDoc&&this.replyBase.pageDoc!==s.pageDoc)return false;
+      const evidence=answerEvidence(s,this.replyBase,this.observedRunning,this.witness,this.nativeObserved,this.nativeSource);
+      if(!evidence||evidence==='native-stop-idle')return false;
+      // A stale assistant body re-rendering after submission is not a reply.
+      if(!advanced(s,this.replyBase,'assistant')&&!matchesWitness(s,this.witness)&&!(newTurn(s,this.replyBase)&&(!s.assistantKey||!this.replyBase.assistantKey||this.nativeObserved)))return false;
+      this.noReplyCount=0;this.replyBase=null;return true;
+    }
+    replyBudget(s){this.verifyReply(s);return this.noReplyCount<MAX_UNANSWERED_GOALS||this.block(`连续 ${this.noReplyCount} 次提交未确认有效回复，已阻塞自动发送`);}
     enable(mode,goal='',now=Date.now()){
+      if(this.fault)return false;
       if(mode!=='continue'&&mode!=='goal')return false;
       goal=normalize(goal);if(mode==='goal'&&!goal)return false;
       // Editing changes the next message, not the lifecycle of the reply that
@@ -283,7 +323,7 @@
       if(mode==='goal'&&this.mode!=='off'&&(this.mode==='goal'||this.phase!=='idle')){this.mode='goal';this.goal=goal;return true;}
       this.mode=mode;this.goal=mode==='goal'?goal:'';this.reason='';this.base=null;this.stable=null;this.direct=false;this.count=0;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.contextSince=null;this.rolloverPrevious=null;this.rollovers=0;this.freshPending=false;this.initialPending=false;this.initialIdleSource=null;
       if(this.last?.blocked==='context'&&mode==='goal'){this.phase='idle';return true;}
-      if(this.last?.blocked){this.stop('页面存在错误或限制');return false;}
+      if(this.last?.blocked){if(this.last.blocked==='error')return this.block('页面提示回复失败或网络异常');this.stop('页面存在错误或限制');return false;}
       if(this.last?.running){this.phase='generating';this.base=this.lastIdle||{user:'',assistant:''};this.observedRunning=true;this.witness=unfinishedWitness(this.last,this.base);this.nativeObserved=!!this.last.nativeStop;this.nativeSource=this.nativeObserved?this.last:null;}
       else if(this.last?.user&&!this.last.hasAnswer){this.phase='awaiting';this.base={...this.last,user:''};this.deadline=now+ACK_TIMEOUT;}
       else if(mode==='goal'&&(blankChat(this.last)||completedReply(this.last))){this.phase='ready';this.direct=true;this.stable=this.last;this.since=now;}
@@ -298,7 +338,7 @@
     // Keep the user's opt-in and Goal; do not retry an ambiguous submission.
     // A subsequent genuine new turn (e.g. manually sending a retained draft) can re-arm the cycle.
     waitForTurn(reason='',base=this.last,now=Date.now()){
-      if(this.mode==='off')return;
+      if(this.mode==='off'||this.fault)return;
       this.phase='awaiting';this.base=base;this.stable=null;this.direct=false;this.observedRunning=false;this.witness=null;this.nativeObserved=false;this.nativeSource=null;this.initialPending=false;this.initialIdleSource=null;this.deadline=now+ACK_TIMEOUT;this.reason=reason;
     }
     sampleUnavailable(now=Date.now()){
@@ -339,7 +379,7 @@
     observe(s,now=Date.now()){
       if(!s){this.sampleUnavailable(now);return;}
       const prev=this.last;this.last=s;if(!s.running)this.lastIdle=s;
-      if(this.mode==='off')return;
+      if(this.mode==='off'||this.fault)return;
       // Once a reply is actually seen, or navigation changes its document or
       // route, the initial unknown-history shortcut must never be recreated by
       // editing Goal or by those reply markers later disappearing.
@@ -366,7 +406,7 @@
         if(s.migrationSafe===true)this.contextSince??=now;else this.contextSince=null;
         this.reason=s.migrationSafe?'上下文耗尽，确认后续接新聊天':'上下文耗尽；等待生成停止、清空草稿或关闭弹窗';return;
       }
-      if(s.blocked){this.stop(s.blocked==='limit'?'临时限制，自动发送已停止':s.blocked==='context'?'上下文耗尽，继续模式已停止':'回复异常，自动发送已停止');return;}
+      if(s.blocked){if(s.blocked==='error')this.block('页面提示回复失败或网络异常');else this.stop(s.blocked==='limit'?'临时限制，自动发送已停止':'上下文耗尽，继续模式已停止');return;}
       this.contextSince=null;
       if(this.phase==='rolling')return;
       if(this.initialPending&&!this.base){
@@ -400,22 +440,22 @@
         if(evidence==='native-stop-idle'&&!nativeIdleEvidence(prev,this.base,this.observedRunning,this.nativeObserved,this.nativeSource))this.since=now;
         if(evidence==='initial-idle'&&(!initialIdleEvidence(prev,this.initialIdleSource)||s.composer?.editor!==prev?.composer?.editor))this.since=now;
         const settle=evidence==='initial-idle'?INITIAL_IDLE_SETTLE:evidence==='native-stop-idle'?NATIVE_IDLE_SETTLE:['idle-voice','native-completion','initial-completion'].includes(evidence)?FALLBACK_SETTLE:SETTLE;
-        if(evidence&&canSettle(s)&&now-this.since>=settle){this.phase='ready';this.stable=s;this.direct=false;this.reason='';this.freshPending=false;}
+        if(evidence&&canSettle(s)&&now-this.since>=settle){if(!this.replyBudget(s))return;this.phase='ready';this.stable=s;this.direct=false;this.reason='';this.freshPending=false;}
         else if(evidence==='native-stop-idle')this.reason=`原生 Stop 已结束 · 空闲确认 ${Math.max(0,Math.ceil((settle-now+this.since)/1000))}s`;
         else if(evidence==='initial-idle')this.reason=`首次 Goal · 空闲确认 ${Math.max(0,Math.ceil((settle-now+this.since)/1000))}s`;
         else if(now>=this.deadline)this.reason=!evidence?'等待完成证据（Goal/继续保持开启）':!canSettle(s)?'回复已识别，等待输入框恢复':'回复已识别，等待稳定';
       }
     }
-    canConfirm(){return this.mode!=='off'&&['settling','awaiting'].includes(this.phase)&&this.last?.idleSafe&&!this.last.running&&!this.last.blocked&&!!(this.last.finalAction||this.last.voiceIdle||nativeIdleEvidence(this.last,this.base,this.observedRunning,this.nativeObserved,this.nativeSource));}
+    canConfirm(){return !this.fault&&this.mode!=='off'&&['settling','awaiting'].includes(this.phase)&&this.last?.idleSafe&&!this.last.running&&!this.last.blocked&&!!(this.last.assistantSubstantive!==false&&(this.last.finalAction||this.last.voiceIdle)||nativeIdleEvidence(this.last,this.base,this.observedRunning,this.nativeObserved,this.nativeSource));}
     confirmCompleted(now=Date.now()){
-      if(!this.canConfirm())return false;
+      if(!this.canConfirm()||!this.replyBudget(this.last))return false;
       this.phase='ready';this.direct=false;this.stable=this.last;this.since=now;this.reason='';this.freshPending=false;return true;
     }
-    claim(){if(this.mode==='off'||this.phase!=='ready'||!this.last?.idleSafe)return null;this.phase='claimed';return this.mode==='goal'?this.goal:'继续';}
-    sent(now=Date.now()){if(this.phase!=='claimed')return false;this.waitForTurn('',this.last,now);this.count++;return true;}
-    diagnostics(){return diagnostics(this.last,this.base,this.phase,this.observedRunning,this.witness,this.nativeObserved,this.nativeSource,this.last?this.completionEvidence(this.last):'')+`\n首次 Goal 待确认: ${this.initialPending?'是':'否'}\n首次空闲确认许可: ${this.initialIdleSource?'是':'否'}\n已提交次数: ${this.count}`;}
-    status(){if(this.mode==='off')return this.reason||'自动发送关闭';if(this.last?.blocked==='context'&&this.phase!=='rolling')return this.reason||'上下文耗尽';switch(this.phase){case 'rolling':return '上下文耗尽，续接新聊天…';case 'generating':return '等待本轮生成完成';case 'settling':return this.reason||'确认回复完成…';case 'ready':return this.last?.idleSafe?'等待自动发送':'等待空闲输入框（保留草稿）';case 'claimed':return '准备发送…';case 'awaiting':return this.reason||(this.initialPending?'Goal 已保存，等待本轮回复完成':'已发送，等待生成确认');default:return '等待下一次生成';}}
+    claim(){if(this.fault||this.mode==='off'||this.phase!=='ready'||!this.last?.idleSafe||!this.replyBudget(this.last))return null;this.phase='claimed';return this.mode==='goal'?this.goal:'继续';}
+    sent(now=Date.now()){if(this.fault||this.phase!=='claimed'||!this.replyBudget(this.last))return false;this.replyBase=this.last;this.waitForTurn('',this.last,now);this.count++;this.noReplyCount++;return true;}
+    diagnostics(){return diagnostics(this.last,this.base,this.phase,this.observedRunning,this.witness,this.nativeObserved,this.nativeSource,this.last?this.completionEvidence(this.last):'')+`\n识别到有效助手正文: ${this.last?.assistantSubstantive?'是':'否'}\n连续未确认有效回复: ${this.noReplyCount}/${MAX_UNANSWERED_GOALS}\n异常阻塞: ${this.fault||'无'}\n首次 Goal 待确认: ${this.initialPending?'是':'否'}\n首次空闲确认许可: ${this.initialIdleSource?'是':'否'}\n已提交次数: ${this.count}`;}
+    status(){if(this.fault)return this.fault;if(this.mode==='off')return this.reason||'自动发送关闭';if(this.last?.blocked==='context'&&this.phase!=='rolling')return this.reason||'上下文耗尽';switch(this.phase){case 'rolling':return '上下文耗尽，续接新聊天…';case 'generating':return '等待本轮生成完成';case 'settling':return this.reason||'确认回复完成…';case 'ready':return this.last?.idleSafe?'等待自动发送':'等待空闲输入框（保留草稿）';case 'claimed':return '准备发送…';case 'awaiting':return this.reason||(this.initialPending?'Goal 已保存，等待本轮回复完成':'已发送，等待生成确认');default:return '等待下一次生成';}}
   }
-  const api={STOP,EDITOR,SEND,ATTACH,SETTLE,FALLBACK_SETTLE,NATIVE_IDLE_SETTLE,INITIAL_IDLE_SETTLE,END_TIMEOUT,ACK_TIMEOUT,STAGE_TIMEOUT,SEND_GAP,AutoCycle,normalize,readEditor,composer,sample,writeDraft,clearDraft,same,stageDecision,isContextNotice,contextNotice,readTurns,answerEvidence,diagnostics};
+  const api={STOP,EDITOR,SEND,ATTACH,SETTLE,FALLBACK_SETTLE,NATIVE_IDLE_SETTLE,INITIAL_IDLE_SETTLE,END_TIMEOUT,ACK_TIMEOUT,STAGE_TIMEOUT,SEND_GAP,MAX_UNANSWERED_GOALS,AutoCycle,normalize,readEditor,composer,sample,writeDraft,clearDraft,same,stageDecision,isContextNotice,contextNotice,readTurns,answerEvidence,diagnostics};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else globalThis.CGMAuto=api;
 })();

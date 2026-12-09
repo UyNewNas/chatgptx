@@ -1,4 +1,4 @@
-"""Offline real Chromium fixture for the user's 0/0 completion diagnostic.
+"""Offline real Chromium fixture for bounded 0/0 completion fallback.
 All three iframes deliberately lack message-author and completion selectors.
 Use real DOM sampling, editor input events and native button clicks. Logical
 clock advances deterministically; this is not live ChatGPT verification.
@@ -26,18 +26,29 @@ SCRIPT=r'''() => {
   return p;
  });
  function tick(dt){now+=dt;panes.forEach(p=>p.observe());}
- // Exact screenshot shape: A still busy, B/C done, no recognized turn/voice/toolbar.
- for(let round=0;round<5;round++){
+ // A real Stop-to-idle transition can release the first blind continuation,
+ // but repeated unverified cycles must never turn into an unlimited loop.
+ for(let round=0;round<2;round++){
   panes[1].finish();panes[2].finish();tick(500);
   for(const p of panes.slice(1)){const s=A.sample(p.doc);assert(s.userCount===0&&s.assistantCount===0&&!s.finalAction&&!s.voiceIdle&&!s.running&&s.idleSafe,'exact blind diagnostic');assert(p.cycle.diagnostics().includes('native-stop-idle'),'fallback evidence');}
   tick(A.NATIVE_IDLE_SETTLE-1);assert(panes.every(p=>p.cycle.phase!=='ready'),'no early sends');tick(1);
   assert(panes[0].cycle.phase==='generating','busy A protected');
-  for(const p of panes.slice(1)){assert(p.cycle.phase==='ready','B/C independent');p.submit();p.observe();}
-  panes[0].finish();tick(500);tick(A.NATIVE_IDLE_SETTLE);assert(panes[0].cycle.phase==='ready','A eventually ready');panes[0].submit();panes[0].observe();
+  for(const p of panes.slice(1)){
+   if(round===0){assert(p.cycle.phase==='ready','first B/C continuation');p.submit();p.observe();}
+   else{assert(p.cycle.phase==='blocked'&&p.cycle.mode==='off','unverified B/C cycles block');assert(p.cycle.claim()===null,'no third blind send');}
+  }
+  // Length of active generation is not an error signal. The other two panes'
+  // counters/faults cannot interrupt this still-running pane.
+  tick(3600000);assert(panes[0].cycle.phase==='generating'&&!panes[0].cycle.fault,'long active A protected');
+  panes[0].finish();tick(500);tick(A.NATIVE_IDLE_SETTLE);
+  if(round===0){assert(panes[0].cycle.phase==='ready','first A continuation');panes[0].submit();panes[0].observe();}
+  else assert(panes[0].cycle.phase==='blocked'&&panes[0].cycle.claim()===null,'A also stops before third unverified send');
  }
- assert(panes.every(p=>p.clicks===6&&p.cycle.count===6&&p.cycle.mode==='goal'),'six submissions per pane, no duplicates');
+ assert(A.MAX_UNANSWERED_GOALS===2,'documented unverified submission budget');
+ assert(panes.every(p=>p.clicks===2&&p.cycle.count===2&&p.cycle.phase==='blocked'),'at most two unverified submissions per pane');
+ assert(panes.every(p=>p.cycle.status().includes('会话异常，需要刷新')),'actionable refresh-required status');
  panes.forEach(p=>p.cycle.stop());panes.forEach(p=>p.finish());tick(60000);assert(panes.every(p=>p.cycle.claim()===null),'all stop');
- return panes.map(p=>({clicks:p.clicks,rounds:p.cycle.count}));
+ return panes.map(p=>({clicks:p.clicks,rounds:p.cycle.count,phase:p.cycle.phase}));
 }'''
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=shutil.which('chromium') or shutil.which('google-chrome'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
@@ -45,5 +56,5 @@ with sync_playwright() as p:
     page.set_content(''.join(f'<iframe style="width:390px;height:500px" srcdoc="{escape(FIXTURE,quote=True)}"></iframe>' for _ in range(3)))
     page.wait_for_function("[...document.querySelectorAll('iframe')].every(f=>f.contentDocument?.querySelector('#prompt-textarea'))")
     page.add_script_tag(content=(ROOT/'automation.js').read_text())
-    print('PASS: native Stop-to-idle 0/0, three actual Chromium iframes',page.evaluate(SCRIPT))
+    print('PASS: bounded native Stop-to-idle 0/0, three actual Chromium iframes',page.evaluate(SCRIPT))
     browser.close()

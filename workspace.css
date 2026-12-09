@@ -119,6 +119,7 @@ html.dark #cgm-root, [data-theme="dark"] #cgm-root {
 #cgm-root .cgm-auto-switch[data-mixed="true"]{border-style:dashed;color:var(--cgm-accent);}
 #cgm-root .cgm-auto-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--cgm-muted);}
 #cgm-root .cgm-auto-label[data-enabled="true"]{color:var(--cgm-accent);}
+#cgm-root .cgm-auto-label[data-blocked="true"]{color:#e35b5b;}
 #cgm-root .cgm-notice{top:64px;}
 /* The Goal card lives beside the native composer, inside its own iframe. */
 html[data-cgm-child] [data-cgm-goal-bar]{
@@ -145,6 +146,8 @@ html.dark[data-cgm-child] [data-cgm-goal-bar],html[data-theme="dark"][data-cgm-c
 html[data-cgm-child] [data-cgm-goal-bar] *{box-sizing:border-box;}
 html[data-cgm-child] [data-cgm-goal-bar] [hidden]{display:none!important;}
 html[data-cgm-child] [data-cgm-goal-bar][data-state="editing"]{border-color:var(--cgm-goal-accent);}
+html[data-cgm-child] [data-cgm-goal-bar][data-state="blocked"]{border-color:#e35b5b;}
+html[data-cgm-child] [data-cgm-goal-bar][data-state="blocked"] .cgm-native-goal-hint{color:#e35b5b;white-space:normal;overflow:visible;font-size:11px;}
 html[data-cgm-child] .cgm-native-goal-copy{flex:1 1 140px;min-width:0;}
 html[data-cgm-child] .cgm-native-goal-summary{display:flex;align-items:center;gap:7px;min-width:0;}
 html[data-cgm-child] .cgm-native-goal-label{flex:none;font-weight:650;color:var(--cgm-goal-accent);}

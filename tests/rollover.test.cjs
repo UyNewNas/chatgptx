@@ -26,7 +26,7 @@ function harness(){
    e.value='';calls.push(['clear',text]);d.sample={...d.sample,draft:'',migrationSafe:!d.sample.running&&!d.sample.composer.attachments,idleSafe:!d.sample.blocked&&!d.sample.running&&!d.sample.composer.attachments};return true;
  }},Date:Clock,console};
  vm.createContext(c);const source=fs.readFileSync(path.join(__dirname,'../content.js'),'utf8');const at=source.indexOf('  bootPromise=boot();');assert.ok(at>0);
- vm.runInContext(source.slice(0,at)+`\nupdateControls=()=>{};updateAutomationControls=()=>{};save=()=>{};applyChildLayout=()=>{};globalThis.h={state,queue,scheduleRollover,pump,syncFrame,stopPaneAuto,stopAllAuto,observeAutomation,attachFrameDoc,savePaneGoal,openGoal,cancelGoalEdit,saveNativeGoal,toggleGoalPause,deleteGoal};})();`,c);
+ vm.runInContext(source.slice(0,at)+`\nupdateControls=()=>{};updateAutomationControls=()=>{};save=()=>{};applyChildLayout=()=>{};toast=message=>callsForToast(message);globalThis.h={state,queue,scheduleRollover,pump,syncFrame,stopPaneAuto,stopAllAuto,observeAutomation,attachFrameDoc,savePaneGoal,openGoal,cancelGoalEdit,saveNativeGoal,toggleGoalPause,deleteGoal};})();`,Object.assign(c,{callsForToast:message=>calls.push(['toast',message])}));
  const h=c.h;h.state.enabled=true;const p={id:1,url:ORIGIN+'/c/old',title:'Old',status:'ready',auto:new PaneAuto.AutoCycle(),frame:frame(),previousChat:null,rollover:null,notice:{},noticeText:{},retry:{},dismiss:{},doc:null};setFrame(p.frame,p.url,{...oldSample});p.doc=p.frame.contentDocument;h.state.panes=[p];p.auto.observe({...oldSample},time);p.auto.enable('goal',goal,time);p.auto.observe({...oldSample},time);time+=Auto.SETTLE;p.auto.observe({...oldSample},time);
  return {h,p,calls,setFrame,tick:n=>{time+=n;return time;},now:()=>time};
 }
@@ -318,5 +318,97 @@ test('cancelling native Goal edit retracts only untouched prefill and deleting G
   assert.equal(p.doc.sample.draft,expected);assert.equal(editor.value,expected);if(kind==='replacement')assert.equal(before.value,draft);
   assert.equal(h.deleteGoal(p),true);assert.equal(p.auto.mode,'off');assert.equal(p.lastGoal,'');assert.equal(p.doc.sample.draft,expected);assert.equal(editor.value,expected);
   tick(60000);h.observeAutomation();assert.equal(calls.filter(x=>x[0]==='submit').length,0);
+ }
+});
+
+// A failed native request must not turn a Stop-to-idle transition into an
+// unlimited Goal loop. Exercise the real pane scheduler and retained state,
+// independently of the DOM warning text fixtures.
+test('a native reply error while Goal is staged retracts its exact owned draft and latches the pane',()=>{
+ const f=harness(),{h,p,calls,tick}=f;startEditableGoal(f);h.observeAutomation();
+ const editor=p.doc.sample.composer.editor;assert.equal(p.auto.phase,'claimed');assert.equal(editor.value,'original goal');
+ p.doc.sample={...p.doc.sample,blocked:'error',idleSafe:false};tick(500);h.observeAutomation();
+ assert.ok(p.auto.fault);assert.equal(p.auto.phase,'blocked');assert.equal(p.auto.mode,'off');assert.equal(p.auto.count,0);
+ assert.equal(p.doc.sample.draft,'');assert.equal(editor.value,'');assert.equal(p.lastGoal,'original goal');
+ assert.deepEqual(calls.filter(x=>x[0]==='clear'||x[0]==='submit'),[['clear','original goal']]);
+ p.doc.sample=completed(2);tick(60000);h.observeAutomation();assert.equal(p.auto.phase,'blocked');assert.equal(calls.filter(x=>x[0]==='submit').length,0);
+});
+test('a native reply error preserves manually edited drafts and replacement editors',()=>{
+ for(const replacement of [false,true]){
+  const f=harness(),{h,p,calls,tick}=f;startEditableGoal(f);h.observeAutomation();
+  const prior=p.doc.sample.composer.editor,text=replacement?'original goal':'manually revised draft',editor=replacement?{value:text}:prior;editor.value=text;
+  p.doc.sample={...p.doc.sample,composer:{...p.doc.sample.composer,editor},draft:text,blocked:'error',idleSafe:false};tick(500);h.observeAutomation();
+  assert.ok(p.auto.fault);assert.equal(p.auto.phase,'blocked');assert.equal(p.doc.sample.draft,text);assert.equal(editor.value,text);
+  if(replacement)assert.equal(prior.value,'original goal');
+  assert.deepEqual(calls.filter(x=>x[0]==='clear'||x[0]==='submit'),[]);
+ }
+});
+test('latched Goal fault rejects pause resume editing and saving without consuming an ordinary draft',()=>{
+ const f=harness(),{h,p,calls,tick}=f;startEditableGoal(f);p.goalPaused=true;
+ p.doc.sample={...p.doc.sample,blocked:'error',idleSafe:false};h.observeAutomation();assert.ok(p.auto.fault);
+ // A later clean DOM snapshot alone cannot reopen the failed conversation.
+ const text='ordinary draft after the failure',editor={value:text};p.doc.sample=completed(2,{draft:text,idleSafe:false,composer:{editor,attachments:false}});
+ assert.equal(h.toggleGoalPause(p),false);assert.equal(h.openGoal(p),false);assert.equal(h.savePaneGoal(p,'replacement target'),false);
+ // A Goal edit already in progress when the error arrives also cannot save.
+ p.goalEditing=true;p.goalEditSession={doc:p.doc,editor,pagePath:'/c/old',prefill:'',edited:true,hadDraft:true};
+ assert.equal(h.saveNativeGoal(p),false);assert.equal(p.doc.sample.draft,text);assert.equal(editor.value,text);assert.equal(p.lastGoal,'original goal');
+ assert.equal(p.auto.canConfirm(),false);assert.equal(p.auto.confirmCompleted(),false);
+ h.stopAllAuto('manual all-stop');tick(60000);h.observeAutomation();
+ assert.ok(p.auto.fault);assert.equal(h.toggleGoalPause(p),false);assert.equal(p.auto.mode,'off');assert.equal(calls.filter(x=>x[0]==='submit'||x[0]==='clear').length,0);
+});
+test('faulting one pane preserves another pane\'s staged native send and completion cycle',()=>{
+ const f=harness(),{h,p,calls,tick}=f;startEditableGoal(f);p.goalPaused=true;
+ const d={title:'Healthy pane',sample:completed(),location:{pathname:'/c/healthy'},documentElement:{}};
+ const q={id:2,url:ORIGIN+'/c/healthy',title:d.title,status:'ready',doc:d,frame:{contentDocument:d,contentWindow:{location:{href:ORIGIN+'/c/healthy'}}},auto:new p.auto.constructor(),rollover:null};
+ h.state.panes.push(q);assert.equal(h.savePaneGoal(q,'healthy target'),true);h.observeAutomation();assert.equal(q.auto.phase,'claimed');
+ p.doc.sample={...p.doc.sample,blocked:'error',idleSafe:false};tick(500);h.observeAutomation();
+ assert.ok(p.auto.fault);assert.equal(p.auto.mode,'off');assert.equal(q.auto.mode,'goal');assert.equal(q.auto.count,1);
+ assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','healthy target']]);assert.equal(calls.filter(x=>x[0]==='clear').length,0);
+ q.doc.sample=completed(2);tick(1000);h.observeAutomation();tick(Auto.SETTLE);h.observeAutomation();tick(500);h.observeAutomation();
+ assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','healthy target'],['submit','healthy target']]);assert.ok(p.auto.fault);
+});
+test('only a fresh document clears the fault and retains the saved Goal without automatically re-enabling',()=>{
+ const f=harness(),{h,p,calls,tick,setFrame}=f;startEditableGoal(f);p.doc.sample={...p.doc.sample,blocked:'error',idleSafe:false};h.observeAutomation();assert.ok(p.auto.fault);
+ const old=p.doc;p.doc.sample=completed(2);h.attachFrameDoc(p,old,p.url);assert.ok(p.auto.fault);assert.equal(h.savePaneGoal(p,'premature restart'),false);
+ setFrame(p.frame,p.url,completed(3));h.attachFrameDoc(p,p.frame.contentDocument,p.url);
+ assert.notEqual(p.doc,old);assert.equal(!!p.auto.fault,false);assert.equal(p.auto.mode,'off');assert.equal(p.lastGoal,'original goal');
+ tick(60000);h.observeAutomation();assert.equal(calls.filter(x=>x[0]==='submit').length,0);
+ assert.equal(h.toggleGoalPause(p),true);h.observeAutomation();tick(500);h.observeAutomation();
+ assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','original goal']]);
+});
+test('actual scheduler blocks repeated blind Stop cycles after two unverified Goal submissions',()=>{
+ const {h,p,calls,tick}=harness();p.auto.reset();const idle=unrecognizedIdle();p.doc.sample=idle;
+ assert.equal(h.savePaneGoal(p,'bounded target'),true);h.observeAutomation();tick(Auto.INITIAL_IDLE_SETTLE);h.observeAutomation();tick(500);h.observeAutomation();
+ assert.equal(p.auto.count,1);
+ for(let round=0;round<2;round++){
+  idle.composer.editor.value='';p.doc.sample={...idle,nativeStop:true,running:true,idleSafe:false};h.observeAutomation();
+  p.doc.sample=idle;tick(500);h.observeAutomation();tick(Auto.NATIVE_IDLE_SETTLE);h.observeAutomation();tick(500);h.observeAutomation();
+ }
+ assert.deepEqual(calls.filter(x=>x[0]==='submit'),[['submit','bounded target'],['submit','bounded target']]);
+ assert.equal(p.auto.count,2);assert.equal(p.auto.phase,'blocked');assert.equal(p.auto.mode,'off');assert.ok(p.auto.fault);
+ tick(60000);h.observeAutomation();assert.equal(p.doc.sample.draft,'');assert.equal(calls.filter(x=>x[0]==='submit').length,2);
+});
+test('same-chat document refresh renews the pending reply budget while automatic context rollover retains it',()=>{
+ {
+  const {h,p,calls,tick,setFrame}=harness();p.auto.reset();const idle=unrecognizedIdle();p.doc.sample=idle;
+  assert.equal(h.savePaneGoal(p,'refresh recovery target'),true);h.observeAutomation();tick(Auto.INITIAL_IDLE_SETTLE);h.observeAutomation();tick(500);h.observeAutomation();
+  // One unknown Stop-to-idle cycle authorizes the second submission, whose
+  // native reply is still running when the same conversation reloads.
+  idle.composer.editor.value='';p.doc.sample={...idle,nativeStop:true,running:true,idleSafe:false};h.observeAutomation();
+  p.doc.sample=idle;tick(500);h.observeAutomation();tick(Auto.NATIVE_IDLE_SETTLE);h.observeAutomation();tick(500);h.observeAutomation();
+  idle.composer.editor.value='';p.doc.sample={...idle,nativeStop:true,running:true,idleSafe:false};h.observeAutomation();
+  assert.equal(p.auto.count,2);assert.equal(p.auto.noReplyCount,2);assert.equal(p.auto.phase,'generating');assert.equal(p.auto.fault,'');
+  const oldDoc=p.doc;setFrame(p.frame,p.url,completed(2,{assistantSubstantive:true}));h.attachFrameDoc(p,p.frame.contentDocument,p.url);
+  assert.notEqual(p.doc,oldDoc);assert.equal(p.auto.mode,'goal');assert.equal(p.auto.noReplyCount,0);assert.equal(p.lastGoal,'refresh recovery target');
+  h.observeAutomation();tick(Math.max(Auto.SETTLE,Auto.SEND_GAP));h.observeAutomation();tick(500);h.observeAutomation();
+  assert.equal(p.auto.fault,'');assert.equal(p.auto.mode,'goal');assert.equal(p.auto.count,3);assert.equal(p.auto.noReplyCount,1);
+  assert.deepEqual(calls.filter(x=>x[0]==='submit'),Array.from({length:3},()=>['submit','refresh recovery target']));
+ }
+ {
+  const f=harness(),{h,p,tick}=f;startEditableGoal(f);h.observeAutomation();tick(500);h.observeAutomation();
+  assert.equal(p.auto.noReplyCount,1);p.doc.sample={...unrecognizedIdle(),blocked:'context',idleSafe:false,migrationSafe:true};
+  h.observeAutomation();tick(Auto.SETTLE);h.observeAutomation();assert.equal(p.status,'queued');
+  tick(15000);h.pump();h.syncFrame(p);tick(2000);h.syncFrame(p);
+  assert.equal(p.status,'ready');assert.equal(p.auto.mode,'goal');assert.equal(p.auto.rollovers,1);assert.equal(p.auto.noReplyCount,1);
  }
 });

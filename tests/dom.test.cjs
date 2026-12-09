@@ -329,3 +329,40 @@ test('Pro tool progress labels outside final Markdown cannot churn its completio
  const before=Auto.sample(f.doc);a.children[0].textContent='tool state changed';const after=Auto.sample(f.doc);assert.equal(before.assistant,after.assistant);
  prose.textContent='Actually changed answer';assert.notEqual(Auto.sample(f.doc).assistant,before.assistant);
 });
+
+test('native timeout and missing-response failures block alert and plain retry cards',()=>{
+ for(const text of ['消息传输超时。请重试。','未收到 ChatGPT 的回复。请检查网络连接。','The message timed out. Try again.',"We did not receive a response from ChatGPT. Please check your network connection."]){
+  for(const plain of [false,true]){
+   const f=autoFixture(),card=new N('div',plain?{}:{role:'alert'},R(350,350,500,100)),retry=new N('button',{},R(360,400,100,30));
+   card.isConnected=retry.isConnected=true;card.textContent=text;retry.textContent='重试';card.append(retry);f.main.append(card);
+   const s=Auto.sample(f.doc);assert.equal(s.blocked,'error',text);assert.equal(s.idleSafe,false);
+  }
+ }
+});
+test('a native error only blocks the latest turn and cannot be inherited from a wrapping history container',()=>{
+ const f=autoFixture();f.thread.children=[];
+ const old=new N('article',{'data-testid':'conversation-turn-0'},R(350,100,500,100)),card=new N('div',{},R(350,120,450,70)),retry=new N('button',{},R(360,160,80,25));
+ const newer=new N('article',{'data-testid':'conversation-turn-1'},R(350,250,500,100));
+ for(const n of [old,card,retry,newer])n.isConnected=true;
+ card.textContent='消息传输超时。请重试。';retry.textContent='重试';card.append(retry);old.append(card);f.thread.append(old,newer);f.thread.textContent=card.textContent;
+ assert.equal(Auto.sample(f.doc).blocked,'');
+ newer.append(card);old.children=[];assert.equal(Auto.sample(f.doc).blocked,'error');
+});
+test('native failure wording inside quoted prose, code, navigation and the extension Goal bar is not a fault',()=>{
+ for(const kind of ['markdown','pre','nav','goal']){
+  const f=autoFixture(),wrap=new N(kind==='pre'?'pre':kind==='nav'?'nav':'div',kind==='markdown'?{class:'markdown'}:kind==='goal'?{'data-cgm-ignore':''}:kind==='assistant'?{'data-message-author-role':'assistant'}:{},R(350,350,500,100));
+  const card=new N('div',{role:'alert'},R(360,350,480,50)),retry=new N('button',{},R(360,410,80,25));
+  for(const n of [wrap,card,retry])n.isConnected=true;
+  card.textContent='未收到 ChatGPT 的回复。请检查网络连接。';retry.textContent='重试';card.append(retry);wrap.append(card);f.main.append(wrap);
+  assert.equal(Auto.sample(f.doc).blocked,'',kind);
+ }
+});
+test('thinking-only prose is not substantive while a short final answer is',()=>{
+ const f=autoFixture();f.thread.children=[];addTurn(f,'user',0,'Question');const a=addTurn(f,'assistant',1,'',{final:true});
+ const prose=new N('div',{class:'markdown'},R(360,110,480,110));prose.isConnected=true;a.append(prose);
+ for(const text of ['正在思考','Thinking…','Working','Thought for 10m 30s']){prose.textContent=text;assert.equal(Auto.sample(f.doc).assistantSubstantive,false,text);}
+ prose.textContent='Yes.';assert.equal(Auto.sample(f.doc).assistantSubstantive,true);
+});
+test('a normal completed answer inside an accessibility live region remains substantive',()=>{
+ const f=autoFixture();for(const value of ['polite','off','assertive']){f.main.setAttribute('aria-live',value);assert.equal(Auto.sample(f.doc).assistantSubstantive,true,value);}
+});
