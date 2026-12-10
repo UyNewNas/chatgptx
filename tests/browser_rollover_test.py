@@ -48,7 +48,7 @@ window.showNotice=kind=>{
  document.querySelector('#notice')?.remove();const n=document.createElement('section');n.id='notice';
  if(kind==='split')n.innerHTML='<div role="alert">已达到此对话的长度上限。</div><button type="button">开始新聊天</button>';
  else if(kind.startsWith('observed-')||kind==='quoted-user'){
-   if(kind!=='observed-user-plain')n.setAttribute('role','alert');
+   if(!['observed-user-plain','observed-user-long-tail'].includes(kind))n.setAttribute('role','alert');
    n.innerHTML='<p>你已达到此对话的长度上限，你可以开始新聊天以继续对话。</p><button type="button">开始新聊天</button>';
  }
  else{n.setAttribute('role','alert');n.textContent=kind==='chinese'?'此对话的长度已达上限，你可以开始新的聊天以继续对话。':"You've reached the maximum length for this conversation, but you can keep talking by starting a new chat.";}
@@ -58,6 +58,11 @@ window.showNotice=kind=>{
    // content. The negative fixture puts the same card inside user-authored text.
    (kind==='quoted-user'?user.querySelector('[data-message-author-role]'):user).append(n);
  }else document.querySelector('main').insertBefore(n,document.querySelector('form'));
+ if(kind==='observed-user-long-tail'){
+   const extra=document.createElement('div');extra.setAttribute('aria-hidden','true');extra.style.display='none';
+   for(let i=0;i<360;i++)extra.append(document.createElement('span'));
+   document.querySelector('main').append(extra);
+ }
  if(kind==='observed-user-blind')for(const node of thread.querySelectorAll('[data-turn], [data-message-author-role]')){
    node.removeAttribute('data-turn');node.removeAttribute('data-turn-id');node.removeAttribute('data-message-author-role');
  }
@@ -227,7 +232,7 @@ def run():
                 executable_path=str(bundled) if bundled.is_file() else shutil.which("chromium") or shutil.which("google-chrome"),
                 headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"],
             )
-            for kind in ("chinese", "observed-chinese", "split", "observed-user-alert", "observed-user-plain", "observed-user-blind"):
+            for kind in ("chinese", "observed-chinese", "split", "observed-user-alert", "observed-user-plain", "observed-user-blind", "observed-user-long-tail"):
                 page, errors = prepare(browser, origin)
                 page.evaluate("kind=>fixtureHarness.state.panes[0].frame.contentWindow.showNotice(kind)", kind)
                 if kind == "observed-user-blind":

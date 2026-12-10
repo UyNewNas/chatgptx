@@ -366,3 +366,23 @@ test('thinking-only prose is not substantive while a short final answer is',()=>
 test('a normal completed answer inside an accessibility live region remains substantive',()=>{
  const f=autoFixture();for(const value of ['polite','off','assertive']){f.main.setAttribute('aria-live',value);assert.equal(Auto.sample(f.doc).assistantSubstantive,true,value);}
 });
+
+test('plain terminal cards are found even when hundreds of later DOM nodes hide them from a tail scan',()=>{
+ for(const kind of ['context','error']){
+  const f=autoFixture();f.thread.children=[];addGenericTurn(f,1);const latest=addGenericTurn(f,2);
+  const {card,button}=contextCard();
+  if(kind==='error'){card.textContent='未收到 ChatGPT 的回复。请检查网络连接。';button.textContent='重试';card.children[0].textContent=card.textContent;}
+  latest.append(card);
+  const portal=new N('div',{},R(350,500,500,100));portal.isConnected=true;f.main.append(portal);
+  for(let i=0;i<360;i++){const span=new N('span',{},R(350,500,10,10));span.isConnected=true;span.textContent='UI';portal.append(span);}
+  const sample=Auto.sample(f.doc);assert.equal(sample.blocked,kind);assert.equal(sample.idleSafe,false);
+  const cycle=new Auto.AutoCycle();cycle.enable('goal','继续',0);cycle.observe(sample,100);assert.equal(cycle.claim(),null);
+  if(kind==='context'){cycle.observe(sample,100+Auto.SETTLE);assert.equal(cycle.beginRollover(100+Auto.SETTLE),true);}
+  else assert.match(cycle.fault,/会话异常/);
+ }
+});
+test('native terminal card in the fitted chat region but outside main is still recognized',()=>{
+ const f=autoFixture(),parent=f.main.parentElement;
+ parent.setAttribute('data-cgm-child-region','');const {card}=contextCard();parent.append(card);
+ const s=Auto.sample(f.doc);assert.equal(s.blocked,'context');assert.equal(s.idleSafe,false);
+});

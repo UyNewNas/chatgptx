@@ -63,7 +63,8 @@
     const continuingRollover=p.status==='loading'&&p.rollover&&p.auto.phase==='rolling'&&isFreshRoute(p.url,p.rollover.target)&&isFreshRoute(url,p.rollover.target);
     // A genuine same-chat refresh renews the document's reply observations.
     // Context rollover retains its budget, so empty new chats cannot evade it.
-    if(!recovered&&!continuingRollover&&oldKey&&oldKey===newKey)p.auto.resetReplyBudget();
+    // Do not renew the unanswered budget on an unsolicited SPA document remount.
+    // Only explicit recovery from a latched fault clears the budget above.
     const preserveGoal=p.auto.mode==='goal'&&(continuingRollover||(oldKey&&oldKey===newKey)||(!oldKey&&newKey&&p.auto.count>0&&['awaiting','generating','settling'].includes(p.auto.phase)));
     if(!preserveGoal){stopPaneAuto(p,'页面已重载，需重新启用');p.auto.last=null;p.auto.lastIdle=null;if(!recovered||oldKey!==newKey)p.lastGoal='';}
     else if(sendJob?.pane===p){const job=sendJob;sendJob=null;p.auto.waitForTurn('页面重载，等待新回复确认',job.base);}
@@ -376,6 +377,14 @@
     for(const p of state.panes){const s=refreshSample(p);if(!s){p.auto.sampleUnavailable(now);continue;}samples.set(p,s);if(s.blocked==='limit'&&(state.autoDefault||state.panes.some(x=>x.auto.mode!=='off'))){stopAllAuto('临时限制，自动发送全部停止');break;}p.auto.observe(s,now);}
     if(sendJob){const job=sendJob,p=job.pane,s=samples.get(p);
       if(p.auto.fault){cancelPaneSend(p,p.auto.fault);}
+      else if(s?.blocked==='context'&&p.auto.mode==='goal'){
+        // Handle terminal notices before discarding a staged send. observe()
+        // may already have changed the phase; keep our draft ownership proof.
+        sendJob=null;
+        const owned=s.pageDoc===job.doc&&s.pagePath===job.base.pagePath&&s.composer?.editor===job.editor&&!s.running&&!s.composer.attachments;
+        const cleared=owned&&A.clearDraft(job.doc,job.editor,job.text);
+        if(cleared){const fresh=refreshSample(p);if(fresh){samples.set(p,fresh);p.auto.observe(fresh,now);}}
+      }
       else if(p.auto.phase!=='claimed'||!state.panes.includes(p)||p.doc!==job.doc){sendJob=null;}
       else if(goalSuspended(p)){cancelPaneSend(p,'Goal 已暂停或正在编辑；等待当前回复或手动草稿完成');}
       else if(!picker){
