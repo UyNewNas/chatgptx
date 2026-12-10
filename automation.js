@@ -106,8 +106,25 @@
   function isContextNotice(text){const t=normalize(text).replace(/\s+/g,' ');return isContextExhaustion(t)&&NEW_CHAT.test(t);}
   const NOTICE_EXCLUDED='[data-message-author-role], nav, aside, [role="navigation"], [role="menu"], [contenteditable="true"], textarea, input, pre, code, .markdown, [data-cgm-ignore]';
   const NOTICE_TURN=TURN+', article';
-  function latestNoticeTurn(doc,fallback=null){
+  function noticeScope(doc){
     const main=doc.querySelector('#main, main, [role="main"], [data-testid="chat-container"]');
+    const region=doc.querySelector('[data-cgm-child-region]');
+    return region&&(!main||region.contains(main))?region:main;
+  }
+  // Native error cards can precede hundreds of composer/tool/portal nodes.
+  // Anchor the search on the real action instead of a global DOM tail slice.
+  function noticeCandidates(main,action){
+    const result=new Set();
+    for(const button of all(main,'button, a[href], [role="button"]')){
+      if(!visible(button)||button.closest(NOTICE_EXCLUDED)||!action(button))continue;
+      for(let n=button.parentElement,depth=0;n&&n!==main&&depth<8;n=n.parentElement,depth++)result.add(n);
+    }
+    for(const n of all(main,'div, p, span, section').slice(-300))result.add(n);
+    return [...result];
+  }
+  const actionLabel=b=>normalize(b.innerText||b.textContent||b.getAttribute('aria-label'));
+  function latestNoticeTurn(doc,fallback=null){
+    const main=noticeScope(doc);
     // Native failures must also block the 0/0 idle fallback: a turn wrapper
     // can exist even when none of its user/assistant roles are recognizable.
     return main?all(main,NOTICE_TURN+', '+ROLE).findLast(n=>n===fallback||(visible(n)&&!n.closest(NOTICE_EXCLUDED)&&!n.parentElement?.closest(NOTICE_TURN)))||fallback:fallback;
@@ -117,7 +134,7 @@
   // Keep the outer turn distinct from authored prose, and accept only the latest
   // turn's UI. Plain cards inside a turn also need a usable new-chat action.
   function contextNotice(doc,user,assistant,currentTurn=null){
-    const main=doc.querySelector('#main, main, [role="main"], [data-testid="chat-container"]');if(!main)return false;
+    const main=noticeScope(doc);if(!main)return false;
     const safe=n=>visible(n)&&!n.closest(NOTICE_EXCLUDED)&&!n.querySelector('[data-message-author-role], .markdown, pre, code, [contenteditable="true"], textarea, input, nav, aside');
     const latest=currentTurn||latestNoticeTurn(doc,assistant||user);
     const newChatAction=n=>all(n,'button, a[href], [role="button"]').some(b=>visible(b)&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'&&!b.closest(NOTICE_EXCLUDED)&&NEW_CHAT.test(normalize(b.innerText||b.textContent||b.getAttribute('aria-label'))));
@@ -125,7 +142,7 @@
       if(!isContextNotice(n.textContent)||!safe(n)||!currentNotice(n,latest))continue;
       if(isContextNotice(n.innerText||n.textContent))return true;
     }
-    for(const n of all(main,'div, p, span, section').slice(-300)){
+    for(const n of noticeCandidates(main,b=>NEW_CHAT.test(actionLabel(b)))){
       if(!isContextNotice(n.textContent)||!safe(n)||!currentNotice(n,latest))continue;
       if(n.closest(NOTICE_TURN)&&!newChatAction(n))continue;
       if(isContextNotice(n.innerText||n.textContent))return true;
@@ -133,15 +150,15 @@
     return false;
   }
   function failureNotice(doc,latest){
-    const main=doc.querySelector('#main, main, [role="main"], [data-testid="chat-container"]');if(!main)return false;
+    const main=noticeScope(doc);if(!main)return false;
     const safe=n=>visible(n)&&!n.closest(NOTICE_EXCLUDED)&&!n.querySelector(NOTICE_TURN+', [data-message-author-role], .markdown, pre, code, [contenteditable="true"], textarea, input, nav, aside');
     const failed=n=>{const text=normalize(n.innerText||n.textContent);return text.length<=600&&FAILED.test(text);};
     for(const n of all(main,NOTICE))if(safe(n)&&currentNotice(n,latest)&&failed(n))return true;
     // Plain native failure cards need both actual failure wording and a retry
     // action. A successful answer's ordinary Regenerate button is not a fault.
-    for(const n of all(main,'div, p, span, section').slice(-300)){
+    for(const n of noticeCandidates(main,b=>RETRY.test(actionLabel(b)))){
       if(!safe(n)||!currentNotice(n,latest)||!failed(n))continue;
-      if(all(n,'button, [role="button"]').some(b=>visible(b)&&!b.closest(NOTICE_EXCLUDED)&&RETRY.test(normalize(b.innerText||b.textContent||b.getAttribute('aria-label')))))return true;
+      if(all(n,'button, a[href], [role="button"]').some(b=>visible(b)&&!b.closest(NOTICE_EXCLUDED)&&RETRY.test(actionLabel(b))))return true;
     }
     return false;
   }
@@ -309,7 +326,13 @@
       const evidence=answerEvidence(s,this.replyBase,this.observedRunning,this.witness,this.nativeObserved,this.nativeSource);
       if(!evidence||evidence==='native-stop-idle')return false;
       // A stale assistant body re-rendering after submission is not a reply.
-      if(!advanced(s,this.replyBase,'assistant')&&!matchesWitness(s,this.witness)&&!(newTurn(s,this.replyBase)&&(!s.assistantKey||!this.replyBase.assistantKey||this.nativeObserved)))return false;
+      const b=this.replyBase;
+      // A new user bubble or a transient Stop cannot turn an unchanged old
+      // assistant into a verified reply and reset the unanswered budget.
+      const changed=s.assistant!==b.assistant;
+      const sameKey=!!(s.assistantKey&&b.assistantKey&&s.assistantKey===b.assistantKey);
+      if(!changed||sameKey)return false;
+      if(!advanced(s,b,'assistant')&&!matchesWitness(s,this.witness)&&!(newTurn(s,b)&&(!s.assistantKey||!b.assistantKey)))return false;
       this.noReplyCount=0;this.replyBase=null;return true;
     }
     replyBudget(s){this.verifyReply(s);return this.noReplyCount<MAX_UNANSWERED_GOALS||this.block(`连续 ${this.noReplyCount} 次提交未确认有效回复，已阻塞自动发送`);}
