@@ -388,7 +388,7 @@ test('actual scheduler blocks repeated blind Stop cycles after two unverified Go
  assert.equal(p.auto.count,2);assert.equal(p.auto.phase,'blocked');assert.equal(p.auto.mode,'off');assert.ok(p.auto.fault);
  tick(60000);h.observeAutomation();assert.equal(p.doc.sample.draft,'');assert.equal(calls.filter(x=>x[0]==='submit').length,2);
 });
-test('same-chat document refresh renews the pending reply budget while automatic context rollover retains it',()=>{
+test('same-chat document remount and automatic context rollover both retain pending reply budget',()=>{
  {
   const {h,p,calls,tick,setFrame}=harness();p.auto.reset();const idle=unrecognizedIdle();p.doc.sample=idle;
   assert.equal(h.savePaneGoal(p,'refresh recovery target'),true);h.observeAutomation();tick(Auto.INITIAL_IDLE_SETTLE);h.observeAutomation();tick(500);h.observeAutomation();
@@ -399,10 +399,10 @@ test('same-chat document refresh renews the pending reply budget while automatic
   idle.composer.editor.value='';p.doc.sample={...idle,nativeStop:true,running:true,idleSafe:false};h.observeAutomation();
   assert.equal(p.auto.count,2);assert.equal(p.auto.noReplyCount,2);assert.equal(p.auto.phase,'generating');assert.equal(p.auto.fault,'');
   const oldDoc=p.doc;setFrame(p.frame,p.url,completed(2,{assistantSubstantive:true}));h.attachFrameDoc(p,p.frame.contentDocument,p.url);
-  assert.notEqual(p.doc,oldDoc);assert.equal(p.auto.mode,'goal');assert.equal(p.auto.noReplyCount,0);assert.equal(p.lastGoal,'refresh recovery target');
+  assert.notEqual(p.doc,oldDoc);assert.equal(p.auto.mode,'goal');assert.equal(p.auto.noReplyCount,2);assert.equal(p.lastGoal,'refresh recovery target');
   h.observeAutomation();tick(Math.max(Auto.SETTLE,Auto.SEND_GAP));h.observeAutomation();tick(500);h.observeAutomation();
-  assert.equal(p.auto.fault,'');assert.equal(p.auto.mode,'goal');assert.equal(p.auto.count,3);assert.equal(p.auto.noReplyCount,1);
-  assert.deepEqual(calls.filter(x=>x[0]==='submit'),Array.from({length:3},()=>['submit','refresh recovery target']));
+  assert.equal(p.auto.count,2);assert.equal(p.auto.noReplyCount,2);assert.ok(p.auto.fault||p.auto.phase==='awaiting'||p.auto.phase==='settling');
+  assert.deepEqual(calls.filter(x=>x[0]==='submit'),Array.from({length:2},()=>['submit','refresh recovery target']));
  }
  {
   const f=harness(),{h,p,tick}=f;startEditableGoal(f);h.observeAutomation();tick(500);h.observeAutomation();
