@@ -514,3 +514,12 @@ test('switching through Continue cannot launder an exhausted unanswered Goal bud
  a.observe(blindBusy(idle),9300);a.observe(idle,9400);a.observe(idle,9400+NATIVE_IDLE_SETTLE);
  assert.equal(a.claim(),null);assert.equal(a.phase,'blocked');assert.equal(a.count<=2,true);assert.match(a.fault,/会话异常，需要刷新/);
 });
+
+test('a fresh user bubble and native Stop do not clear the unanswered budget using the old assistant',()=>{
+ const a=new AutoCycle(),old=modern(1,{assistantSubstantive:true});a.observe(old,0);a.enable('goal','goal',0);assert.equal(a.claim(),'goal');a.sent(1);
+ const next={...old,user:'new goal user bubble',userKey:'id:new-user'};
+ a.observe({...next,nativeStop:true,running:true,idleSafe:false},100);
+ a.observe({...next,nativeStop:false},200);a.observe({...next,nativeStop:false},10000);
+ assert.equal(a.noReplyCount,1);
+ assert.equal(a.verifyReply({...next,nativeStop:false}),false);
+});
