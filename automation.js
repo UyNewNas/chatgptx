@@ -331,8 +331,12 @@
       // assistant into a verified reply and reset the unanswered budget.
       const changed=s.assistant!==b.assistant;
       const sameKey=!!(s.assistantKey&&b.assistantKey&&s.assistantKey===b.assistantKey);
-      if(!changed||sameKey)return false;
-      if(!advanced(s,b,'assistant')&&!matchesWitness(s,this.witness)&&!(newTurn(s,b)&&(!s.assistantKey||!b.assistantKey)))return false;
+      const freshIdentity=advanced(s,b,'assistant');
+      const distinctRoot=!!(s.assistantRoot&&b.assistantRoot&&s.assistantRoot!==b.assistantRoot&&b.assistantRoot.isConnected);
+      // Identical answers can be legitimate when the old and new native
+      // turn roots coexist, or the native turn identity has advanced.
+      if(sameKey||(!changed&&!freshIdentity&&!distinctRoot))return false;
+      if(!freshIdentity&&!distinctRoot&&!matchesWitness(s,this.witness)&&!(newTurn(s,b)&&(!s.assistantKey||!b.assistantKey)))return false;
       this.noReplyCount=0;this.replyBase=null;return true;
     }
     replyBudget(s){this.verifyReply(s);return this.noReplyCount<MAX_UNANSWERED_GOALS||this.block(`连续 ${this.noReplyCount} 次提交未确认有效回复，已阻塞自动发送`);}
